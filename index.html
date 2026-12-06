@@ -382,6 +382,14 @@
     onAuthStateChanged(auth, async (firebaseUser) => {
       if (!firebaseUser) {
         currentUser = null;
+        if (unsubscribeRoomMessages) {
+          unsubscribeRoomMessages();
+          unsubscribeRoomMessages = null;
+        }
+        activeFirestoreMessages = [];
+        renderMessages();
+        document.getElementById('adminDashboardBtn').classList.add('hidden');
+        document.getElementById('adminDashboardModal').classList.add('hidden');
         authGate.classList.remove('hidden');
         authSignOutBtn.classList.add('hidden');
         return;
@@ -1030,11 +1038,16 @@
         await writeFirestoreMessage(msg);
       } catch (error) {
         console.error('Firestore message send failed:', error);
-        queueOutbox(msg);
+        const retryable = ['unavailable', 'deadline-exceeded', 'network-request-failed'].includes(error.code);
+        if (retryable) {
+          queueOutbox(msg);
+        }
         const list = document.getElementById('messageList');
         const notice = document.createElement('div');
-        notice.className = 'mx-auto rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800';
-        notice.textContent = 'Message queued. It will send when the connection is restored.';
+        notice.className = 'mx-auto rounded-xl px-3 py-2 text-xs ' + (retryable ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700');
+        notice.textContent = retryable
+          ? 'Message queued. It will send when the connection is restored.'
+          : 'Message was not sent. Check your account access and try again.';
         list.appendChild(notice);
       }
     }
