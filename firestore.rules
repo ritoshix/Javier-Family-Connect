@@ -74,7 +74,13 @@ service cloud.firestore {
 
       // Members may update only their display name. Admin can manage member
       // status/role, but cannot remove or demote the designated first admin.
-      allow update: if isAdmin()
+      allow update: if (
+          isAdmin()
+          && userId != request.auth.uid
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["displayName", "familyRole", "status"])
+        )
         || (
           signedIn()
           && request.auth.uid == userId
@@ -93,9 +99,6 @@ service cloud.firestore {
 
       allow create: if canAccessRoom(roomId)
         && request.resource.data.senderId == request.auth.uid
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0
-        && request.resource.data.text.size() <= 5000
         && request.resource.data.senderName is string
         && request.resource.data.senderName.size() <= 100
         && request.resource.data.text is string
