@@ -1,38 +1,40 @@
-# Javier Family Connect (PWA + Who's Online Presence + Background Push)
+# Javier Family Connect
 
-A private family messaging, voice, and video calling Progressive Web App (`Javier Connect`) with permanent one-time device identity locking, live **Who's Online** presence indicators, offline Background Sync, Screen Wake Lock during calls, and real-time Web Push background alerts.
+A private family communication Progressive Web App (PWA), with Firebase Authentication, Firestore chat, family account administration, presence, and call interface.
 
-## Included Files
-- `index.html` — Main PWA interface with live **Family Online** bar, channel online indicators, one-time device lock, chat, voice/video calling, offline outbox queue, and Web Push client
-- `sw.js` — Service Worker handling offline caching, `push` background notifications, `notificationclick` deep-linking, and `sync` outbox flushing
-- `api/push.js` — Serverless presence heartbeat, push, and sync endpoint for **Vercel** (`/api/push`)
-- `package.json` — Includes `web-push` dependency and `npm run generate-vapid` helper
-- `manifest.json` — Standalone PWA manifest (`Javier Family Connect` / `Javier Connect`)
-- `icons/icon-192.png` & `icons/icon-512.png` — High-resolution PNG app icons
+## Main files
+- `index.html` — App interface, Firebase authentication, Admin Dashboard, and Firestore real-time chat.
+- `firebase-config.js` — Firebase web app configuration and designated admin email.
+- `firestore.rules` — Firestore access controls for users, family rooms, direct-message rooms, presence, and calls.
+- `sw.js` — PWA service worker, offline cache, and push notification handling.
+- `api/push.js` — Legacy Vercel endpoint still used for presence and call-event polling/push.
 
-## Deploying to Vercel
-1. Upload the contents of `javier-connect-pwa-v3/` to GitHub and import into **Vercel** (or run `vercel --prod`).
-2. Generate VAPID keys once:
-   ```bash
-   npx web-push generate-vapid-keys --json
-   ```
-3. Add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` (`mailto:you@example.com`) in **Vercel Project Settings → Environment Variables** (plus optional `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` for persistent storage across cold starts) and redeploy.
+## Firebase setup
+1. Enable **Authentication → Email/Password**.
+2. Create the Firestore database in the `asia-southeast1` location.
+3. Copy `firestore.rules` into **Firestore Database → Rules**, then click **Publish**.
+4. Sign up and verify the designated administrator email: `christianmjavier@gmail.com`.
+5. Sign in again. The initial admin profile should have `role: admin` and `status: active`.
 
+## Admin Dashboard
+The designated active administrator sees the **Admin** button in the app header. The dashboard lists registered accounts and allows the administrator to:
+- Review pending and active account counts.
+- Approve, suspend, or reactivate family accounts.
+- Assign the Parent, Son, Daughter, or Other Relative family role.
 
-## Firebase Authentication (initial integration)
+The designated administrator account is protected from role/status changes in the Firestore rules.
 
-The app now uses Firebase Email/Password Authentication as its sign-in gate.
-- Verified email addresses are required.
-- The designated initial administrator is `christianmjavier@gmail.com`.
-- The initial administrator profile is created with `role: admin` and `status: active` after email verification.
-- Other newly registered accounts are created as `role: member`, `status: pending`, and must be approved by the administrator.
-- The administrator sees a pending-account approval panel after signing in.
+## Firestore messaging
+- The Family Room and role-pair direct-message rooms use Firestore documents under `rooms/{roomId}/messages`.
+- Messages update in real time across signed-in devices through Firestore listeners.
+- Message access is checked by Firestore rules. Direct-message room access is limited to active accounts whose family role matches the room's two roles.
+- New chat messages are no longer sent to the legacy `/api/push` message endpoint.
+- Offline message attempts are queued locally and retried when connectivity returns.
 
-### Firebase deployment steps
-1. In Firebase Console, open **Authentication → Sign-in method** and enable **Email/Password**.
-2. Open **Firestore Database → Rules**.
-3. Copy the contents of `firestore.rules` from this repository into the Rules editor and click **Publish**.
-4. Confirm the Firestore database is the `(default)` database in `asia-southeast1`.
-5. Open the deployed app, create/sign in to `christianmjavier@gmail.com`, verify the email, then sign in again to bootstrap the admin profile.
+After updating `firestore.rules`, always publish the latest version from this repository in the Firebase Console. The current rules include the Firestore messaging permissions and role-pair room access.
 
-Important: this commit adds the Firebase account gate and admin approval UI. The legacy message/presence/call API is still present and has not yet been migrated to authenticated Firestore operations; do not treat the messaging/calling backend as fully secured until that migration is completed. The existing Vercel push endpoint still needs Firebase ID-token verification before it can be used for private family notifications.
+## Deployment and cache
+The repository is connected to Vercel for deployment from `main`. The service-worker cache version is incremented when app assets change. If an installed PWA still shows an older version, close/reopen it or refresh the site after Vercel finishes deploying.
+
+## Current migration boundary
+Firestore authentication, account administration, and chat messaging are integrated. Presence heartbeat and call-event signaling still use the legacy Vercel API. The call screen is not yet a complete WebRTC voice/video implementation. The legacy push endpoint must be authenticated before it is used for private family notifications. Historical messages held only in old localStorage/API storage are not automatically imported into Firestore.
