@@ -101,6 +101,12 @@ service cloud.firestore {
         && request.resource.data.senderId == request.auth.uid
         && request.resource.data.senderName is string
         && request.resource.data.senderName.size() <= 100
+        && request.resource.data.senderName == profile().displayName
+        && request.resource.data.senderRole == profile().familyRole
+        && request.resource.data.senderEmoji is string
+        && request.resource.data.isCallLog is bool
+        && request.resource.data.ts is int
+        && request.resource.data.createdAt is timestamp
         && request.resource.data.text is string
         && request.resource.data.text.size() > 0
         && request.resource.data.text.size() <= 5000
