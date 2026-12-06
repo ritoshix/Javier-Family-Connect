@@ -26,9 +26,27 @@ function supportedEndpoint(endpoint) {
 function adminApp() {
   const existing = getApps().find(app => app.name === 'jfc-chat-alert');
   if (existing) return existing;
-  const account = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-  if (account.project_id !== projectId) throw new Error('Unexpected Firebase project');
-  return initializeApp({ projectId, credential: cert(account) }, 'jfc-chat-alert');
+  let account;
+  try {
+    account = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON.trim());
+    if (typeof account === 'string') account = JSON.parse(account);
+  } catch {
+    throw new Error('INVALID_JSON');
+  }
+  if (!account || typeof account !== 'object' || Array.isArray(account)) throw new Error('INVALID_JSON');
+  if (account.project_id !== projectId) throw new Error('WRONG_FIREBASE_PROJECT');
+  if (typeof account.client_email !== 'string' || !account.client_email.trim() ||
+      typeof account.private_key !== 'string' || !account.private_key.trim()) {
+    throw new Error('MISSING_SERVICE_ACCOUNT_FIELDS');
+  }
+  const privateKey = account.private_key.replace(/\\n/g, '\n');
+  let credential;
+  try {
+    credential = cert({ projectId, clientEmail: account.client_email.trim(), privateKey });
+  } catch {
+    throw new Error('INVALID_PRIVATE_KEY');
+  }
+  return initializeApp({ projectId, credential }, 'jfc-chat-alert');
 }
 
 function activeAccount(profile) {
@@ -78,15 +96,22 @@ module.exports = async (req, res) => {
     privateKey: process.env.VAPID_PRIVATE_KEY,
     subject: process.env.VAPID_SUBJECT || 'mailto:family@javierconnect.app'
   };
-  if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON || !vapidDetails.publicKey || !vapidDetails.privateKey) {
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim()) {
+    console.error('Chat alert configuration: MISSING_FIREBASE_SERVICE_ACCOUNT_JSON');
+    return res.status(503).end();
+  }
+  if (!vapidDetails.publicKey || !vapidDetails.privateKey) {
+    console.error('Chat alert configuration: MISSING_VAPID_KEYS');
     return res.status(503).end();
   }
 
   let app;
   try {
     app = adminApp();
-  } catch {
-    console.error('Chat alert credentials are invalid');
+  } catch (error) {
+    const knownReasons = ['INVALID_JSON', 'WRONG_FIREBASE_PROJECT', 'MISSING_SERVICE_ACCOUNT_FIELDS', 'INVALID_PRIVATE_KEY'];
+    const reason = knownReasons.includes(error.message) ? error.message : 'FIREBASE_INITIALIZATION_FAILED';
+    console.error('Chat alert configuration:', reason);
     return res.status(503).end();
   }
 
