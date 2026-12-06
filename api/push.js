@@ -1,22 +1,16 @@
 // Vercel Serverless Function: /api/push
 // Handles:
 //   GET  /api/push?action=vapid  -> returns VAPID public key
-//   POST /api/push               -> registers push subscription OR broadcasts message/call + Web Push
-//
-// Required Vercel Environment Variables:
-//   VAPID_PUBLIC_KEY
-//   VAPID_PRIVATE_KEY
-//   VAPID_SUBJECT (e.g. mailto:javier@example.com)
-// Optional (for persistent storage across cold starts):
-//   UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN (or Vercel KV)
+//   GET  /api/push?action=sync   -> returns recent messages, activeCall, and family presence map
+//   POST /api/push               -> registers push subscription, updates heartbeat presence, or broadcasts message/call
 
 const webpush = require('web-push');
 
-// In-memory fallback store (persists while warm; use Upstash/KV env vars for permanent persistence)
 const memoryStore = global.__JAVIER_STORE__ || {
-  subscriptions: {}, // { deviceId: { user, subscription } }
+  subscriptions: {},
   messages: [],
-  activeCall: null
+  activeCall: null,
+  presence: {} // { roleOrId: { id, role, name, emoji, lastSeen, status } }
 };
 global.__JAVIER_STORE__ = memoryStore;
 
@@ -65,7 +59,6 @@ module.exports = async (req, res) => {
     webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate);
   }
 
-  // GET: Fetch VAPID key or sync recent messages/calls
   if (req.method === 'GET') {
     const action = req.query.action || 'sync';
     if (action === 'vapid') {
@@ -73,13 +66,30 @@ module.exports = async (req, res) => {
     }
     const messages = await kvGet('javier:messages', memoryStore.messages);
     const activeCall = await kvGet('javier:activeCall', memoryStore.activeCall);
-    return res.status(200).json({ messages, activeCall });
+    const presence = await kvGet('javier:presence', memoryStore.presence);
+    return res.status(200).json({ messages, activeCall, presence, serverTime: Date.now() });
   }
 
-  // POST: Subscribe, Send Message, Start/End Call, or WebRTC Signal
   if (req.method === 'POST') {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
     const { action } = body;
+
+    if (action === 'heartbeat') {
+      const { user, status } = body;
+      if (!user || !user.id) return res.status(400).json({ error: 'Missing user' });
+      const presence = await kvGet('javier:presence', memoryStore.presence);
+      presence[user.role] = {
+        id: user.id,
+        role: user.role,
+        name: user.name,
+        emoji: user.emoji,
+        status: status || 'online',
+        lastSeen: Date.now()
+      };
+      memoryStore.presence = presence;
+      await kvSet('javier:presence', presence);
+      return res.status(200).json({ ok: true, presence });
+    }
 
     if (action === 'subscribe') {
       const { user, subscription } = body;
@@ -104,7 +114,21 @@ module.exports = async (req, res) => {
       memoryStore.messages = trimmed;
       await kvSet('javier:messages', trimmed);
 
-      // Send Web Push to other family members
+      // Update sender's presence automatically on message send
+      if (msg.senderRole && msg.senderId) {
+        const presence = await kvGet('javier:presence', memoryStore.presence);
+        presence[msg.senderRole] = {
+          id: msg.senderId,
+          role: msg.senderRole,
+          name: msg.senderName,
+          emoji: msg.senderEmoji,
+          status: 'online',
+          lastSeen: Date.now()
+        };
+        memoryStore.presence = presence;
+        await kvSet('javier:presence', presence);
+      }
+
       if (vapidPublic && vapidPrivate) {
         const subs = await kvGet('javier:subs', memoryStore.subscriptions);
         const pushPayload = JSON.stringify({
