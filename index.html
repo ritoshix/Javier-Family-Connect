@@ -196,7 +196,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="18">1.0.0</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="19">1.0.1</span>
     </p>
   </footer>
 
@@ -1110,9 +1110,13 @@
           .filter(([uid, seen]) => uid !== currentUser?.uid && compareReadPositions(position, seen) <= 0)
           .map(([uid]) => familyPresence.find(member => member.uid === uid)?.displayName || 'Family member')
           .sort() : [];
-        node.classList.toggle('hidden', !names.length);
-        const label = node.querySelector('summary');
-        const list = node.querySelector('span');
+        const seen = node.querySelector('[data-seen]');
+        const status = node.querySelector('[data-delivery-status]');
+        seen.classList.toggle('hidden', !names.length);
+        status.classList.toggle('hidden', !!names.length || !position || !node.hasAttribute('data-latest-sent'));
+        status.textContent = receipts === null ? 'Read receipts unavailable' : 'Sent';
+        const label = seen.querySelector('summary');
+        const list = seen.querySelector('span');
         if (label) label.textContent = `Seen by ${names.length}`;
         if (list) list.textContent = names.join(', ');
       }
@@ -1127,12 +1131,20 @@
       });
     }
 
+    function chatIsVisible() {
+      return document.visibilityState === 'visible' &&
+        !document.querySelector('dialog[open], #firebaseAuthGate:not(.hidden), #callOverlay:not(.hidden), ' +
+          '#adminDashboardModal:not(.hidden), #installModal:not(.hidden)');
+    }
+
     async function writeVisibleReadReceipt() {
       const history = roomHistory;
       const uid = currentUser?.uid;
       if (!history?.receipts || !uid || history.writingReceipt ||
-          document.visibilityState !== 'visible' || !navigator.onLine) return;
+          !chatIsVisible() || !navigator.onLine) return;
       const viewport = messageList.getBoundingClientRect();
+      const visibleTop = window.visualViewport?.offsetTop ?? 0;
+      const visibleBottom = visibleTop + (window.visualViewport?.height ?? window.innerHeight);
       const rows = messageList.children;
       let position;
       for (let index = activeFirestoreMessages.length - 1; index >= 0; index--) {
@@ -1141,11 +1153,9 @@
         const bubble = rows[index].querySelector('[data-message-bubble]');
         if (!bubble) continue;
         const bounds = bubble.getBoundingClientRect();
-        const top = Math.max(bounds.top, viewport.top, 0);
-        const bottom = Math.min(bounds.bottom, viewport.bottom, window.innerHeight);
+        const top = Math.max(bounds.top, viewport.top, visibleTop);
+        const bottom = Math.min(bounds.bottom, viewport.bottom, visibleBottom);
         if (bottom <= top) continue;
-        const point = document.elementFromPoint((bounds.left + bounds.right) / 2, (top + bottom) / 2);
-        if (!bubble.contains(point)) continue;
         position = { messageId: msg.id, messageAt: msg.messageAt };
         break;
       }
@@ -1157,7 +1167,7 @@
         const ref = doc(db, 'rooms', history.roomKey, 'readReceipts', uid);
         const completed = await runTransaction(db, async transaction => {
           const saved = await transaction.get(ref);
-          if (roomHistory !== history || currentUser?.uid !== uid || document.visibilityState !== 'visible') return false;
+          if (roomHistory !== history || currentUser?.uid !== uid || !chatIsVisible()) return false;
           if (compareReadPositions(position, saved.data()) > 0) transaction.set(ref, position);
           return true;
         });
@@ -1174,6 +1184,10 @@
 
     messageList.addEventListener('scroll', scheduleReadReceipt, { passive: true });
     window.addEventListener('resize', scheduleReadReceipt);
+    window.visualViewport?.addEventListener('resize', scheduleReadReceipt);
+    window.visualViewport?.addEventListener('scroll', scheduleReadReceipt);
+    document.getElementById('closeInstallModal').addEventListener('click', scheduleReadReceipt);
+    document.getElementById('closeInstallModalBottom').addEventListener('click', scheduleReadReceipt);
     window.addEventListener('focus', scheduleReadReceipt);
     window.addEventListener('pageshow', scheduleReadReceipt);
     document.getElementById('appUpdateDialog').addEventListener('close', scheduleReadReceipt);
@@ -1189,13 +1203,14 @@
         return;
       }
 
+      const latestSent = msgs.findLast(msg => msg.senderId === currentUser?.uid && !msg.isCallLog);
       msgs.forEach((m) => {
         const isMine = currentUser && m.senderId === currentUser.id;
         const time = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const row = document.createElement('div');
         row.className = `flex flex-col ${isMine ? 'items-end' : 'items-start'}`;
         row.innerHTML = `
-          <div class="text-[11px] text-slate-400 mb-0.5 px-1">${m.senderEmoji || '💬'} ${escapeHtml(m.senderName)} • ${time}</div>
+          <div class="text-[11px] text-slate-400 mb-0.5 px-1">${escapeHtml(m.senderEmoji || '💬')} ${escapeHtml(m.senderName)} • ${time}</div>
           <div data-message-bubble class="max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
             isMine
               ? 'bg-indigo-600 text-white rounded-br-sm'
@@ -1204,15 +1219,18 @@
               : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
           }">${escapeHtml(m.text)}</div>
         `;
-        if (isMine && !m.isCallLog && roomHistory?.receipts) {
-          const receipt = document.createElement(roomHistory.roomKey === 'family' ? 'details' : 'div');
-          receipt.className = 'hidden max-w-[80%] px-1 pt-0.5 text-[11px] text-slate-500';
+        if (isMine && !m.isCallLog && roomHistory?.unsubscribeReceipts) {
+          const receipt = document.createElement('div');
+          receipt.className = 'max-w-[80%] px-1 text-[11px] text-slate-600';
           receipt.dataset.receipt = m.id;
-          if (roomHistory.roomKey === 'family') {
-            receipt.innerHTML = '<summary class="cursor-pointer text-right">Seen by</summary><span></span>';
-          } else {
-            receipt.textContent = 'Seen';
-          }
+          if (m === latestSent) receipt.setAttribute('data-latest-sent', '');
+          receipt.innerHTML = roomHistory.roomKey === 'family'
+            ? '<details data-seen class="hidden pt-0.5"><summary class="cursor-pointer text-right">Seen by</summary><span></span></details>'
+            : '<span data-seen class="hidden pt-0.5">Seen</span>';
+          const status = document.createElement('span');
+          status.dataset.deliveryStatus = '';
+          status.className = 'hidden pt-0.5';
+          receipt.appendChild(status);
           row.appendChild(receipt);
         }
         list.appendChild(row);
@@ -1390,6 +1408,7 @@
 
     document.getElementById('messageForm').addEventListener('submit', (e) => {
       e.preventDefault();
+      scheduleReadReceipt();
       const input = document.getElementById('messageInput');
       postMessage(input.value);
       input.value = '';
