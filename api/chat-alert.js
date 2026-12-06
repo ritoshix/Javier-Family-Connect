@@ -52,17 +52,22 @@ function activeAccount(profile) {
 
 async function notifyDevice(device, payload, vapidDetails) {
   const { endpoint, keys } = device.data();
-  if (!supportedEndpoint(endpoint)) return;
+  if (!supportedEndpoint(endpoint)) {
+    console.warn('Chat push skipped: unsupported endpoint provider');
+    return false;
+  }
   try {
     await webPush.sendNotification({ endpoint, keys }, payload, {
       TTL: 300, timeout: 5000, vapidDetails
     });
+    return true;
   } catch (error) {
     if (error.statusCode === 404 || error.statusCode === 410) {
       await device.ref.delete({ lastUpdateTime: device.updateTime }).catch(() => {});
     } else {
       console.warn('Chat push delivery failed', error.statusCode || 'unknown');
     }
+    return false;
   }
 }
 
@@ -145,7 +150,10 @@ module.exports = async (req, res) => {
     const eligible = candidates.filter(member => member.id !== identity.uid && activeAccount(member.data()));
     const subscriptions = await Promise.all(eligible.map(member => member.ref.collection('chatPushDevices').get()));
     const devices = subscriptions.flatMap(snapshot => snapshot.docs);
-    if (!devices.length) return res.status(204).end();
+    if (!devices.length) {
+      console.info('Chat push skipped: no registered recipient devices');
+      return res.status(204).end();
+    }
 
     // Claim delivery once, even when multiple tabs retry the same saved message.
     try {
@@ -161,7 +169,8 @@ module.exports = async (req, res) => {
       channel: roomId,
       roomNotification: true
     });
-    await Promise.all(devices.map(device => notifyDevice(device, payload, vapidDetails)));
+    const results = await Promise.all(devices.map(device => notifyDevice(device, payload, vapidDetails)));
+    console.info('Chat push dispatch', { registered: devices.length, accepted: results.filter(Boolean).length });
     return res.status(204).end();
   } catch (error) {
     console.error('Chat alert request failed', error.code || 'unknown');

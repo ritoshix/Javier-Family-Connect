@@ -153,6 +153,8 @@
     <button id="bannerEnablePushBtn" class="ml-2 px-3 py-1 rounded-lg bg-indigo-600 text-white font-bold shrink-0">Turn On</button>
   </div>
 
+  <p id="pushStatus" role="status" class="hidden shrink-0 bg-amber-50 px-4 py-2 text-xs text-amber-900"></p>
+
   <!-- WHO'S ONLINE PRESENCE BAR -->
   <section aria-label="Family Online Status" class="bg-slate-900 text-white px-3.5 py-2.5 flex items-center gap-2.5 overflow-x-auto shrink-0 border-b border-slate-800">
     <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Family:</span>
@@ -196,7 +198,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="19">1.0.1</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="20">1.0.2</span>
     </p>
   </footer>
 
@@ -464,6 +466,7 @@
 
     function clearFamilySession() {
       currentUser = null;
+      setAlertsState('off');
       presence.stop();
       clearInterval(callPollTimer);
       clearInterval(chatAlertRetryTimer);
@@ -784,65 +787,136 @@
       return outputArray;
     }
 
+    let pushPublicKey;
+    let loadingPushKey;
+    let pendingPushRegistration;
+
+    function setAlertsState(state, message = '') {
+      const button = document.getElementById('enablePushBtn');
+      const status = document.getElementById('pushStatus');
+      button.textContent = state === 'on' ? '🔔 On' : state === 'connecting' ? 'Connecting…' : '🔔 Alerts';
+      button.disabled = state === 'connecting';
+      button.classList.toggle('bg-emerald-400', state === 'on');
+      button.classList.toggle('bg-amber-400', state !== 'on');
+      status.textContent = message;
+      status.classList.toggle('hidden', !message);
+    }
+
+    function loadPushKey() {
+      if (pushPublicKey) return Promise.resolve(pushPublicKey);
+      if (!loadingPushKey) {
+        loadingPushKey = fetch('./api/push?action=vapid').then(async response => {
+          if (!response.ok) throw new Error('push-key-unavailable');
+          const { publicKey } = await response.json();
+          if (!publicKey) throw new Error('push-key-unavailable');
+          pushPublicKey = urlBase64ToUint8Array(publicKey);
+          return pushPublicKey;
+        }).finally(() => { loadingPushKey = null; });
+      }
+      return loadingPushKey;
+    }
+
     function checkPushBanner() {
-      if (!('Notification' in window) || !('PushManager' in window)) return;
+      if (!currentUser || !('Notification' in window) || !('PushManager' in window)) return;
       if (Notification.permission === 'granted') {
-        document.getElementById('enablePushBtn').textContent = '🔔 On';
-        document.getElementById('enablePushBtn').classList.replace('bg-amber-400', 'bg-emerald-400');
         document.getElementById('pushBanner').classList.add('hidden');
         registerPushSubscription();
-      } else if (Notification.permission === 'default' && currentUser) {
+      } else if (Notification.permission === 'default') {
         document.getElementById('pushBanner').classList.remove('hidden');
+        loadPushKey().catch(() => {});
       }
     }
 
-    async function registerPushSubscription() {
+    function subscribeOptions(applicationServerKey) {
+      return { userVisibleOnly: true, applicationServerKey };
+    }
+
+    async function registerPushSubscription(userInitiated = false) {
       const user = currentUser;
       if (!user || !('serviceWorker' in navigator)) return;
-      try {
-        const reg = swRegistration || await navigator.serviceWorker.ready;
-        const vapidRes = await fetch('./api/push?action=vapid');
-        if (!vapidRes.ok) return;
-        const { publicKey } = await vapidRes.json();
-        if (!publicKey) return;
+      if (pendingPushRegistration) return pendingPushRegistration;
 
-        let sub = await reg.pushManager.getSubscription();
-        if (!sub) {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(publicKey)
+      pendingPushRegistration = (async () => {
+        setAlertsState('connecting');
+        try {
+          let subscription;
+          const activeRegistration = swRegistration?.active ? swRegistration : null;
+          if (userInitiated && activeRegistration && pushPublicKey && Notification.permission === 'default') {
+            // Invoke subscribe during the tap on browsers that require a user gesture.
+            subscription = await activeRegistration.pushManager.subscribe(subscribeOptions(pushPublicKey));
+          }
+
+          const [registration, publicKey] = await Promise.all([
+            activeRegistration || navigator.serviceWorker.ready, loadPushKey()
+          ]);
+          if (currentUser?.uid !== user.uid) return;
+          subscription ||= await registration.pushManager.getSubscription();
+          const existingKey = subscription?.options?.applicationServerKey;
+          if (existingKey) {
+            const bytes = new Uint8Array(existingKey);
+            const matches = bytes.length === publicKey.length && bytes.every((byte, index) => byte === publicKey[index]);
+            if (!matches) {
+              await subscription.unsubscribe();
+              subscription = null;
+            }
+          }
+          subscription ||= await registration.pushManager.subscribe(subscribeOptions(publicKey));
+          if (currentUser?.uid !== user.uid) return;
+
+          const { endpoint, keys } = subscription.toJSON();
+          const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
+          const deviceId = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+          if (currentUser?.uid !== user.uid) return;
+
+          // Call alerts still use the original subscription endpoint.
+          fetch('./api/push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'subscribe', user, subscription })
+          }).catch(() => {});
+
+          await runTransaction(db, async transaction => {
+            if (currentUser?.uid !== user.uid) return;
+            transaction.set(doc(db, 'users', user.uid, 'chatPushDevices', deviceId), { endpoint, keys });
           });
+          if (currentUser?.uid !== user.uid) return;
+          setAlertsState('on');
+          document.getElementById('pushBanner').classList.add('hidden');
+        } catch (error) {
+          if (currentUser?.uid !== user.uid) return;
+          const message = Notification.permission === 'denied'
+            ? 'Allow notifications for this app in your device or browser settings.'
+            : error.code === 'permission-denied' ? 'This device could not register for chat alerts. Chat alert permissions were denied.'
+            : 'This device could not register for chat alerts. Check your connection and tap Alerts to retry.';
+          setAlertsState('off', message);
+          console.warn('Chat alert registration failed:', error.code || error.name);
         }
-        if (currentUser?.uid !== user.uid) return;
-        const { endpoint, keys } = sub.toJSON();
-        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
-        const deviceId = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
-        if (currentUser?.uid !== user.uid) return;
+      })();
 
-        setDoc(doc(db, 'users', user.uid, 'chatPushDevices', deviceId), { endpoint, keys })
-          .catch(error => console.warn('Chat alert registration:', error.code));
-        await fetch('./api/push', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'subscribe', user, subscription: sub })
-        });
-      } catch (e) {}
+      try {
+        await pendingPushRegistration;
+      } finally {
+        pendingPushRegistration = null;
+      }
     }
 
     async function enableBackgroundAlerts() {
-      if (!('Notification' in window)) {
+      if (!('Notification' in window) || !('PushManager' in window)) {
         document.getElementById('installModal').classList.remove('hidden');
         return;
       }
-      const perm = await Notification.requestPermission();
-      if (perm === 'granted') {
-        document.getElementById('enablePushBtn').textContent = '🔔 On';
-        document.getElementById('enablePushBtn').classList.replace('bg-amber-400', 'bg-emerald-400');
-        document.getElementById('pushBanner').classList.add('hidden');
-        await registerPushSubscription();
-      } else {
-        document.getElementById('installModal').classList.remove('hidden');
+      if (Notification.permission === 'denied') {
+        setAlertsState('off', 'Allow notifications for this app in your device or browser settings.');
+        return;
       }
+      if (Notification.permission === 'default' && (!swRegistration?.active || !pushPublicKey)) {
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+          setAlertsState('off', 'Allow notifications to receive chat alerts on this device.');
+          return;
+        }
+      }
+      await registerPushSubscription(true);
     }
 
     document.getElementById('enablePushBtn').addEventListener('click', enableBackgroundAlerts);
