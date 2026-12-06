@@ -1,12 +1,14 @@
-const APP_BUILD = 26;
-const APP_RELEASE = '1.1.1';
-const APP_NOTES = ["Chat notifications show who sent the message and a preview.", "Update notices now list what changed."];
+const APP_BUILD = 27;
+const APP_RELEASE = '1.2.0';
+const APP_NOTES = ["Family Room calls now support up to four people.", "Use the active-call banner to join or rejoin.", "New in-app sounds distinguish messages and calls."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
   './index.html',
   './firebase-config.js',
   './presence.js',
+  './group-call.js',
+  './app-sounds.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png'
@@ -106,7 +108,17 @@ self.addEventListener('push', (event) => {
       : [{ action: 'open', title: 'Open Chat' }]
   };
 
-  event.waitUntil(self.registration.showNotification(payload.title, options));
+  event.waitUntil((async () => {
+    if (!isCall && payload.messageId) {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windows) {
+        if (client.visibilityState === 'visible') {
+          client.postMessage({ type: 'CHAT_PUSH_SOUND', messageId: payload.messageId });
+        }
+      }
+    }
+    await self.registration.showNotification(payload.title, options);
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {

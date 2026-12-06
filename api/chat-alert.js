@@ -130,6 +130,7 @@ module.exports = async (req, res) => {
       title: senderName || 'Javier Family Connect',
       body: preview || 'You have a new family message.',
       channel: roomId,
+      messageId,
       roomNotification: true
     });
     const results = await Promise.all(devices.map(device => notifyDevice(device, payload, vapidDetails)));

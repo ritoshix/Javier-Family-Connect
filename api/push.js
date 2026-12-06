@@ -1,4 +1,4 @@
-const { createHmac } = require('node:crypto');
+const { iceServersFor } = require('../server/call-config');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
 const { adminApp, activeAccount, describeConfigError } = require('../server/firebase');
@@ -13,18 +13,6 @@ function validDescription(sdp) {
   return typeof sdp === 'string' && sdp.length <= 24_000 && /^v=0\r?\n/.test(sdp);
 }
 
-function iceServersFor(uid) {
-  const servers = [{ urls: 'stun:stun.l.google.com:19302' }];
-  const urls = (process.env.TURN_URLS || '').split(',').map(url => url.trim())
-    .filter(url => /^turns?:[^\s]+$/.test(url));
-  const secret = process.env.TURN_SHARED_SECRET;
-  if (urls.length && secret) {
-    const username = `${Math.floor(Date.now() / 1000) + maxCallMs / 1000 + 300}:${uid}`;
-    const credential = createHmac('sha1', secret).update(username).digest('base64');
-    servers.push({ urls, username, credential });
-  }
-  return servers;
-}
 const roles = { parent: '🛡️', son: '🚀', daughter: '🌸', relative: '👤' };
 
 module.exports = async (req, res) => {
@@ -76,7 +64,7 @@ module.exports = async (req, res) => {
     const accountRef = users.doc(identity.uid);
     if (action === 'iceConfig') {
       if (!activeAccount((await accountRef.get()).data())) return res.status(403).end();
-      return res.status(200).json({ iceServers: iceServersFor(identity.uid) });
+      return res.status(200).json({ iceServers: iceServersFor(identity.uid, maxCallMs / 1000) });
     }
 
     const signal = db.doc('callSignals/family');

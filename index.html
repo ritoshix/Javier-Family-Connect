@@ -161,6 +161,11 @@
     <div id="presenceList" class="flex items-center gap-2"></div>
   </section>
 
+  <aside id="groupCallBanner" class="hidden flex shrink-0 items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-950 sm:px-4">
+    <span id="groupCallBannerText" class="font-semibold" role="status"></span>
+    <button id="groupCallJoin" type="button" class="shrink-0 rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60">Join</button>
+  </aside>
+
   <!-- CHANNEL TABS -->
   <nav class="bg-white border-b border-slate-200 px-3 py-2 flex gap-2 overflow-x-auto shrink-0" id="channelBar"></nav>
 
@@ -198,7 +203,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="26">1.1.1</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="27">1.2.0</span>
     </p>
   </footer>
 
@@ -210,26 +215,13 @@
         <h2 id="callPeerTitle" class="text-2xl font-bold mt-2">Family Room</h2>
         <p id="callStatusText" class="text-sm text-slate-300 mt-0.5">Calling...</p>
       </div>
-      <div id="callTimer" class="font-mono text-sm bg-white/10 px-3 py-1.5 rounded-xl">00:00</div>
+      <button id="minimizeCallBtn" type="button" class="rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold">Minimize</button>
     </div>
 
-    <!-- Video Stage -->
-    <div class="relative flex-1 my-4 rounded-3xl overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center">
-      <video id="remoteVideo" autoplay playsinline class="w-full h-full object-cover hidden"></video>
-      <audio id="remoteAudio" autoplay></audio>
-      <div id="audioAvatarStage" class="flex flex-col items-center justify-center text-center p-6">
-        <div class="relative flex items-center justify-center">
-          <span class="pulse-ring absolute w-28 h-28 rounded-full bg-indigo-500/40"></span>
-          <div id="callAvatarEmoji" class="relative w-24 h-24 rounded-full bg-indigo-600 flex items-center justify-center text-5xl shadow-xl">👨‍👩‍👧‍👦</div>
-        </div>
-        <p class="mt-4 text-sm text-slate-300">Javier Family Private Channel • Screen Awake</p>
-      </div>
-
-      <button id="playCallAudio" type="button" class="hidden absolute bottom-4 left-4 rounded-xl bg-white px-4 py-2 text-sm font-semibold text-slate-900">Play call audio</button>
-
-      <!-- Local PiP Camera -->
-      <video id="localVideo" autoplay muted playsinline
-        class="hidden absolute bottom-4 right-4 w-28 h-40 rounded-2xl object-cover border-2 border-white/40 shadow-xl bg-black"></video>
+    <div class="relative min-h-0 flex-1 overflow-auto rounded-3xl bg-slate-900 p-3">
+      <div id="remoteCallGrid" class="grid grid-cols-2 gap-2"></div>
+      <video id="localVideo" autoplay muted playsinline aria-label="Your camera"
+        class="hidden mt-3 ml-auto aspect-video w-28 rounded-xl bg-black object-cover"></video>
     </div>
 
     <!-- Incoming Answer/Decline vs Active Controls -->
@@ -288,7 +280,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Chat notifications show who sent the message and a preview.", "Update notices now list what changed."];
+      const releaseNotes = ["Family Room calls now support up to four people.", "Use the active-call banner to join or rejoin.", "New in-app sounds distinguish messages and calls."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -356,6 +348,8 @@
     import { getFirestore, doc, getDoc, setDoc, writeBatch, runTransaction, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, startAfter, endAt, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
     import { firebaseConfig, FAMILY_ADMIN_EMAIL } from "./firebase-config.js";
     import { createPresence, FAMILY_ROLES, familyRoleDetails, isActiveProfile, rosterFields } from "./presence.js";
+    import { createGroupCalls } from "./group-call.js";
+    import { playMessageSound } from "./app-sounds.js";
     const firebaseApp = initializeApp(firebaseConfig);
     const auth = getAuth(firebaseApp);
     const db = getFirestore(firebaseApp);
@@ -369,9 +363,8 @@
         } catch (e) {}
       });
       navigator.serviceWorker.addEventListener('message', (event) => {
-        if (event.data && event.data.type === 'FLUSH_OUTBOX') {
-          flushOutbox();
-        }
+        if (event.data?.type === 'FLUSH_OUTBOX') flushOutbox();
+        if (event.data?.type === 'CHAT_PUSH_SOUND' && currentUser) playMessageSound(event.data.messageId);
       });
     }
 
@@ -405,7 +398,6 @@
     let currentUser = null;
     let unsubscribeProfile = null;
     let authGeneration = 0;
-    let unsubscribeCallSignal = null;
 
     const setupOverlay = document.getElementById('setupOverlay');
 
@@ -484,8 +476,7 @@
       currentUser = null;
       setAlertsState('off');
       presence.stop();
-      unsubscribeCallSignal?.();
-      unsubscribeCallSignal = null;
+      groupCalls.stop();
       clearInterval(chatAlertRetryTimer);
       unsubscribeRoomMessages?.();
       unsubscribeRoomMessages = null;
@@ -497,16 +488,6 @@
       document.getElementById('adminDashboardBtn').classList.add('hidden');
       document.getElementById('adminDashboardModal').classList.add('hidden');
       document.getElementById('adminApprovalPanel')?.remove();
-      document.getElementById('callOverlay').classList.add('hidden');
-      clearInterval(callTimerInterval);
-      releaseScreenWakeLock();
-      localStream?.getTracks().forEach(track => track.stop());
-      localStream = null;
-      localVideo.srcObject = null;
-      lastHandledCallId = null;
-      latestCallSignal = null;
-      if (localCall) endCall(false, false);
-      clearTimeout(ringTimeout);
       document.getElementById('badgeName').textContent = 'Account';
       document.getElementById('badgeEmoji').textContent = '👤';
       authGate.classList.remove('hidden');
@@ -547,7 +528,7 @@
       authGate.classList.add('hidden');
       presence.start(firebaseUser.uid);
       checkPushBanner();
-      watchCallSignal(firebaseUser.uid);
+      groupCalls.start(firebaseUser.uid);
       chatAlertRetryTimer = setInterval(() => {
         if (document.visibilityState === 'visible') flushChatAlerts();
       }, 15000);
@@ -1045,7 +1026,6 @@
     const MESSAGE_PAGE_SIZE = 50;
     const olderMessagesBtn = document.getElementById('olderMessagesBtn');
     const messageList = document.getElementById('messageList');
-    let lastHandledCallId = null;
 
     const PRIVATE_ROOM_PATTERN = /^private~([A-Za-z0-9_-]{1,128})~([A-Za-z0-9_-]{1,128})$/;
 
@@ -1118,8 +1098,15 @@
       unsubscribeRoomMessages?.();
       const messagesQuery = query(history.messages, orderBy('createdAt', 'desc'),
         boundary ? endAt(boundary) : limit(MESSAGE_PAGE_SIZE));
+      let haveSnapshot = false;
       unsubscribeRoomMessages = onSnapshot(messagesQuery, snapshot => {
         if (roomHistory !== history) return;
+        if (haveSnapshot) {
+          const received = snapshot.docChanges().filter(change => change.type === 'added' &&
+            change.doc.data().senderId !== currentUser?.uid && !change.doc.data().isCallLog);
+          for (const change of received) playMessageSound(change.doc.id);
+        }
+        haveSnapshot = true;
         if (!boundary) history.hasOlder = snapshot.size === MESSAGE_PAGE_SIZE;
         history.oldest = snapshot.docs.at(-1);
         olderMessagesBtn.classList.toggle('hidden', !history.hasOlder);
@@ -1511,456 +1498,23 @@
       input.value = '';
     });
 
-    function watchCallSignal(uid) {
-      unsubscribeCallSignal?.();
-      unsubscribeCallSignal = onSnapshot(doc(db, 'callSignals', 'family'),
-        { includeMetadataChanges: true }, snapshot => {
-          if (currentUser?.uid !== uid || snapshot.metadata.fromCache) return;
-          latestCallSignal = snapshot.data() || null;
-          const call = localCall;
-          if (call && !call.failed && (call.incoming || call.signalReady) &&
-              latestCallSignal?.callId !== call.id) endCall(false, false);
-          if (localCall?.incoming && !localCall.accepted && latestCallSignal?.answered) endCall(false, false);
-          if (localCall === call && call && !call.failed && latestCallSignal?.callId === call.id && latestCallSignal.answered) {
-            clearTimeout(ringTimeout);
-            clearTimeout(call.expiryTimeout);
-            call.expiryTimeout = setTimeout(() => {
-              if (localCall === call) endCall();
-            }, Math.max(0, latestCallSignal.expiresAt - Date.now()));
-            if (!call.connectedAt) {
-              callStatus.textContent = 'Connecting…';
-              call.connectTimeout ||= setTimeout(() => showCallFailure(call, 'Connection timed out. Try another network.'), 25_000);
-            }
-          }
-          maybeShowIncomingCall();
-        }, error => console.warn('Call signal unavailable:', error.code));
-    }
-
-    function maybeShowIncomingCall() {
-      const call = latestCallSignal;
-      if (!currentUser || !call?.from || call.from.id === currentUser.uid ||
-          lastHandledCallId === call.callId || document.visibilityState !== 'visible' ||
-          call.answered || Date.now() >= call.expiresAt || localCall) return;
-      lastHandledCallId = call.callId;
-      showIncomingCall(call);
-    }
-
-    async function requestCallSignal(user, action, data = {}) {
-      const token = await user.getIdToken();
-      if (auth.currentUser?.uid !== user.uid) return null;
-      return fetch('./api/push', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action, ...data })
-      });
-    }
+    const groupCalls = createGroupCalls({
+      db,
+      getAuthUser: () => auth.currentUser?.uid === currentUser?.uid ? auth.currentUser : null,
+      selectFamily: () => selectChannel('family'),
+      onOverlayClosed: scheduleReadReceipt
+    });
 
     document.addEventListener('visibilitychange', () => {
       presence.refresh();
       if (currentUser && document.visibilityState === 'visible') {
         scheduleReadReceipt();
-        maybeShowIncomingCall();
+        groupCalls.refresh();
         flushOutbox();
         flushChatAlerts();
       }
     });
     window.addEventListener('pageshow', presence.refresh);
-
-    // --- VOICE & VIDEO CALLING WITH SCREEN WAKE LOCK ---
-    let localStream = null;
-    let wakeLock = null;
-    let facingMode = 'user';
-    let isVideoCall = false;
-    let micMuted = false;
-    let camOff = false;
-    let callTimerInterval = null;
-    let localCall = null;
-    let latestCallSignal = null;
-    let ringTimeout;
-
-    const callOverlay = document.getElementById('callOverlay');
-    const localVideo = document.getElementById('localVideo');
-    const remoteVideo = document.getElementById('remoteVideo');
-    const remoteAudio = document.getElementById('remoteAudio');
-    const playCallAudio = document.getElementById('playCallAudio');
-    const callStatus = document.getElementById('callStatusText');
-    const audioAvatarStage = document.getElementById('audioAvatarStage');
-
-    playCallAudio.addEventListener('click', () => {
-      const player = isVideoCall ? remoteVideo : remoteAudio;
-      player.play().then(() => playCallAudio.classList.add('hidden')).catch(() => {});
-    });
-
-    async function requestScreenWakeLock() {
-      try {
-        if ('wakeLock' in navigator) {
-          const lock = await navigator.wakeLock.request('screen');
-          if (localCall) wakeLock = lock;
-          else await lock.release();
-        }
-      } catch (e) {}
-    }
-
-    function releaseScreenWakeLock() {
-      if (wakeLock) {
-        wakeLock.release().catch(() => {});
-        wakeLock = null;
-      }
-    }
-
-    function showIncomingCall(callData) {
-      localCall = { id: callData.callId, incoming: true, user: auth.currentUser,
-        sessionId: crypto.randomUUID() };
-      const call = localCall;
-      clearTimeout(ringTimeout);
-      ringTimeout = setTimeout(() => {
-        if (localCall === call && !call.accepted) endCall(false);
-      }, Math.max(0, callData.expiresAt - Date.now()));
-      isVideoCall = !!callData.videoMode;
-      document.getElementById('callModeBadge').textContent = isVideoCall ? '📹 Incoming Video Call' : '📞 Incoming Voice Call';
-      document.getElementById('callPeerTitle').textContent = callData.from.name;
-      document.getElementById('callAvatarEmoji').textContent = callData.from.emoji;
-      document.getElementById('callStatusText').textContent = 'Ringing...';
-      document.getElementById('activeCallControls').classList.add('hidden');
-      document.getElementById('incomingCallControls').classList.remove('hidden');
-      callOverlay.classList.remove('hidden');
-      requestScreenWakeLock();
-    }
-
-    function waitForIceGathering(peer) {
-      if (peer.iceGatheringState === 'complete') return Promise.resolve();
-      return new Promise(resolve => {
-        const complete = () => {
-          clearTimeout(timeout);
-          peer.removeEventListener('icegatheringstatechange', check);
-          resolve();
-        };
-        const check = () => {
-          if (peer.iceGatheringState === 'complete') complete();
-        };
-        const timeout = setTimeout(complete, 8_000);
-        peer.addEventListener('icegatheringstatechange', check);
-      });
-    }
-
-    async function gatherDescription(peer) {
-      await waitForIceGathering(peer);
-      const sdp = peer.localDescription?.sdp;
-      if (!sdp || !/^a=candidate:/m.test(sdp)) {
-        throw new DOMException('No WebRTC route discovered', 'NetworkError');
-      }
-      return sdp;
-    }
-
-    async function openPeer(call, videoMode, mediaPromise) {
-      const [iceResponse, stream] = await Promise.all([
-        requestCallSignal(call.user, 'iceConfig'),
-        mediaPromise
-      ]);
-      if (localCall !== call || !stream) return null;
-      if (!iceResponse?.ok) throw new Error('Could not load call settings');
-      const { iceServers } = await iceResponse.json();
-      if (localCall !== call) return null;
-      const peer = new RTCPeerConnection({ iceServers });
-      call.peer = peer;
-      stream.getTracks().forEach(track => peer.addTrack(track, stream));
-
-      const remote = new MediaStream();
-      peer.addEventListener('track', event => {
-        if (localCall !== call) return;
-        if (!remote.getTracks().includes(event.track)) remote.addTrack(event.track);
-        const player = videoMode ? remoteVideo : remoteAudio;
-        player.srcObject = remote;
-        if (videoMode && event.track.kind === 'video') {
-          remoteVideo.classList.remove('hidden');
-          audioAvatarStage.classList.add('hidden');
-        }
-        player.play().catch(() => {
-          if (localCall === call) playCallAudio.classList.remove('hidden');
-        });
-      });
-
-      peer.addEventListener('connectionstatechange', () => {
-        if (localCall !== call) return;
-        const state = peer.connectionState;
-        if (state === 'connected') {
-          clearTimeout(call.connectTimeout);
-          clearTimeout(call.disconnectTimeout);
-          call.disconnectTimeout = null;
-          callStatus.textContent = 'Connected';
-          if (call.connectedAt) return;
-          call.connectedAt = Date.now();
-          call.renewTimer = setInterval(() => renewActiveCall(call), 30_000);
-          clearInterval(callTimerInterval);
-          callTimerInterval = setInterval(() => {
-            const elapsed = Math.floor((Date.now() - call.connectedAt) / 1000);
-            document.getElementById('callTimer').textContent = formatCallDuration(elapsed);
-          }, 1000);
-        } else if (state === 'disconnected') {
-          callStatus.textContent = 'Reconnecting…';
-          call.disconnectTimeout ||= setTimeout(() => showCallFailure(call, 'Connection lost. Start a new call to try again.'), 20_000);
-        } else if (state === 'failed') {
-          showCallFailure(call, 'Could not connect. Try another network.');
-        }
-      });
-      return peer;
-    }
-
-    async function renewActiveCall(call) {
-      if (localCall !== call || call.failed || call.renewing ||
-          call.peer.connectionState !== 'connected') return;
-      call.renewing = true;
-      try {
-        await requestCallSignal(call.user, 'renewCall', { callId: call.id });
-      } catch {
-        // A transient failure can recover before the signaling lease expires.
-      } finally {
-        call.renewing = false;
-      }
-    }
-
-    function formatCallDuration(totalSeconds) {
-      const mins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
-      const secs = String(totalSeconds % 60).padStart(2, '0');
-      return `${mins}:${secs}`;
-    }
-
-    function watchCallAnswer(call) {
-      call.unsubscribeAnswer = onSnapshot(doc(db, 'callMedia', 'family'), async snapshot => {
-        const media = snapshot.data();
-        if (localCall !== call || media?.callId !== call.id || !media.answer || call.applyingAnswer) return;
-        call.applyingAnswer = true;
-        clearTimeout(ringTimeout);
-        try {
-          callStatus.textContent = 'Connecting…';
-          call.connectTimeout ||= setTimeout(() => showCallFailure(call, 'Connection timed out. Try another network.'), 25_000);
-          await call.peer.setRemoteDescription({ type: 'answer', sdp: media.answer });
-        } catch {
-          showCallFailure(call, 'Could not connect to the other phone.');
-        }
-      }, () => {
-        if (localCall === call && latestCallSignal?.callId === call.id) {
-          showCallFailure(call, 'Could not read the call connection.');
-        }
-      });
-    }
-
-    async function startCall(videoMode, accepting = false) {
-      if (!currentUser || activeChannel !== 'family' || auth.currentUser?.uid !== currentUser.uid) return;
-      let call = localCall;
-      if (accepting) {
-        if (!call?.incoming || call.accepted || latestCallSignal?.callId !== call.id ||
-            latestCallSignal.answered || Date.now() >= latestCallSignal.expiresAt) return;
-        call.accepted = true;
-        clearTimeout(ringTimeout);
-      } else {
-        if (call) return;
-        call = { id: 'call_' + crypto.randomUUID(), user: auth.currentUser };
-        localCall = call;
-        document.getElementById('callPeerTitle').textContent = 'Family Room';
-        document.getElementById('callAvatarEmoji').textContent = '🏠';
-      }
-
-      isVideoCall = videoMode;
-      micMuted = false;
-      camOff = false;
-      const micButton = document.getElementById('toggleMicBtn');
-      const cameraButton = document.getElementById('toggleCamBtn');
-      const flipButton = document.getElementById('flipCamBtn');
-      micButton.textContent = '🎙️';
-      cameraButton.textContent = '📷';
-      micButton.classList.remove('bg-rose-600');
-      cameraButton.classList.remove('bg-rose-600');
-      cameraButton.classList.toggle('hidden', !videoMode);
-      flipButton.classList.toggle('hidden', !videoMode);
-      document.getElementById('callModeBadge').textContent = videoMode ? '📹 Video Call' : '📞 Voice Call';
-      callStatus.textContent = 'Opening microphone…';
-      document.getElementById('callTimer').textContent = '00:00';
-      document.getElementById('incomingCallControls').classList.add('hidden');
-      document.getElementById('activeCallControls').classList.remove('hidden');
-      callOverlay.classList.remove('hidden');
-      requestScreenWakeLock();
-
-      try {
-        const media = navigator.mediaDevices.getUserMedia({
-          audio: true, video: videoMode ? { facingMode } : false
-        }).then(stream => {
-          if (localCall !== call || call.failed) {
-            stream.getTracks().forEach(track => track.stop());
-            return null;
-          }
-          localStream = stream;
-          stream.getAudioTracks().forEach(track => { track.enabled = !micMuted; });
-          stream.getVideoTracks().forEach(track => { track.enabled = !camOff; });
-          if (videoMode) {
-            localVideo.srcObject = stream;
-            localVideo.classList.remove('hidden');
-          }
-          return stream;
-        });
-
-        const peer = await openPeer(call, videoMode, media);
-        if (!peer || localCall !== call) return;
-        const callId = call.id;
-
-        if (accepting) {
-          callStatus.textContent = 'Connecting…';
-          call.signalRequest = requestCallSignal(call.user, 'joinCall', { callId, sessionId: call.sessionId });
-          const joined = await call.signalRequest;
-          if (localCall !== call) return;
-          if (!joined?.ok) {
-            showCallFailure(call, joined?.status === 409 ? 'Someone else answered the call.' : 'This call is no longer available.');
-            return;
-          }
-          call.signalReady = true;
-          const { offer } = await joined.json();
-          await peer.setRemoteDescription({ type: 'offer', sdp: offer });
-          await peer.setLocalDescription(await peer.createAnswer());
-          const answer = await gatherDescription(peer);
-          if (localCall !== call) return;
-          call.connectTimeout ||= setTimeout(() => showCallFailure(call, 'Connection timed out. Try another network.'), 25_000);
-          const answered = await requestCallSignal(call.user, 'answerCall',
-            { callId, sessionId: call.sessionId, sdp: answer });
-          if (!answered?.ok) showCallFailure(call, 'Could not finish answering the call.');
-          return;
-        }
-
-        await peer.setLocalDescription(await peer.createOffer());
-        const offer = await gatherDescription(peer);
-        if (localCall !== call) return;
-        callStatus.textContent = 'Sending call alert…';
-        call.signalRequest = requestCallSignal(call.user, 'startCall',
-          { callId, videoMode, sdp: offer });
-        const started = await call.signalRequest;
-        if (localCall !== call) return;
-        if (!started?.ok) {
-          showCallFailure(call, started?.status === 409 ? 'Another family call is active.' : 'Could not send the call alert.');
-          return;
-        }
-        call.signalReady = true;
-        callStatus.textContent = 'Ringing…';
-        watchCallAnswer(call);
-        if (latestCallSignal?.callId !== call.id || !latestCallSignal.answered) {
-          ringTimeout = setTimeout(() => showCallFailure(call, 'No answer.'), 45_000);
-        }
-        postMessage(videoMode ? '📹 Started a video call' : '📞 Started a voice call', true);
-      } catch (error) {
-        if (localCall !== call) return;
-        const denied = error.name === 'NotAllowedError' || error.name === 'NotFoundError';
-        const message = denied ? 'Allow microphone and camera access to make a call.'
-          : error.name === 'NetworkError' ? 'No call route found. Try another network.'
-          : 'Could not start the call.';
-        showCallFailure(call, message);
-      }
-    }
-
-    function clearCallMedia(call) {
-      clearTimeout(ringTimeout);
-      clearTimeout(call?.connectTimeout);
-      clearTimeout(call?.expiryTimeout);
-      clearTimeout(call?.disconnectTimeout);
-      clearInterval(call?.renewTimer);
-      clearInterval(callTimerInterval);
-      call?.unsubscribeAnswer?.();
-      call?.peer?.close();
-      releaseScreenWakeLock();
-      localStream?.getTracks().forEach(track => track.stop());
-      localStream = null;
-      localVideo.srcObject = null;
-      remoteVideo.srcObject = null;
-      remoteAudio.srcObject = null;
-      localVideo.classList.add('hidden');
-      remoteVideo.classList.add('hidden');
-      playCallAudio.classList.add('hidden');
-      audioAvatarStage.classList.remove('hidden');
-    }
-
-    function releaseCallSignal(call) {
-      if (!call?.signalRequest || call.signalReleased) return;
-      call.signalReleased = true;
-      call.signalRequest.then(response => {
-        if (response?.ok) return requestCallSignal(call.user, 'endCall', { callId: call.id });
-      }).catch(() => {});
-    }
-
-    function showCallFailure(call, message) {
-      if (localCall !== call || call.failed) return;
-      call.failed = true;
-      clearCallMedia(call);
-      releaseCallSignal(call);
-      callStatus.textContent = message;
-    }
-
-    function endCall(log = true, notifyServer = true) {
-      const call = localCall;
-      localCall = null;
-      clearCallMedia(call);
-      callOverlay.classList.add('hidden');
-      scheduleReadReceipt();
-      if (notifyServer) releaseCallSignal(call);
-
-      if (log && call?.connectedAt) {
-        const elapsed = Math.floor((Date.now() - call.connectedAt) / 1000);
-        postMessage(`Call ended (${formatCallDuration(elapsed)})`, true);
-      }
-    }
-
-    document.getElementById('startVoiceCallBtn').addEventListener('click', () => startCall(false));
-    document.getElementById('startVideoCallBtn').addEventListener('click', () => startCall(true));
-    document.getElementById('endCallBtn').addEventListener('click', endCall);
-    document.getElementById('declineCallBtn').addEventListener('click', endCall);
-    document.getElementById('acceptCallBtn').addEventListener('click', () => {
-      selectChannel('family');
-      startCall(isVideoCall, true);
-    });
-
-    document.getElementById('toggleMicBtn').addEventListener('click', (e) => {
-      micMuted = !micMuted;
-      if (localStream) localStream.getAudioTracks().forEach((t) => (t.enabled = !micMuted));
-      e.currentTarget.textContent = micMuted ? '🔇' : '🎙️';
-      e.currentTarget.classList.toggle('bg-rose-600', micMuted);
-    });
-
-    document.getElementById('toggleCamBtn').addEventListener('click', (e) => {
-      if (!isVideoCall) return;
-      camOff = !camOff;
-      if (localStream) localStream.getVideoTracks().forEach((t) => (t.enabled = !camOff));
-      e.currentTarget.textContent = camOff ? '🚫' : '📷';
-      e.currentTarget.classList.toggle('bg-rose-600', camOff);
-    });
-
-    document.getElementById('flipCamBtn').addEventListener('click', async event => {
-      const call = localCall;
-      const stream = localStream;
-      const oldTrack = stream?.getVideoTracks()[0];
-      const sender = call?.peer?.getSenders().find(item => item.track === oldTrack);
-      if (!isVideoCall || !sender || !oldTrack) return;
-
-      const button = event.currentTarget;
-      button.disabled = true;
-      const nextMode = facingMode === 'user' ? 'environment' : 'user';
-      let replacement;
-      try {
-        replacement = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nextMode } });
-        if (localCall !== call || !localStream || localStream !== stream) return;
-        const track = replacement.getVideoTracks()[0];
-        if (!track) return;
-        track.enabled = !camOff;
-        await sender.replaceTrack(track);
-        if (localCall !== call || localStream !== stream) return;
-        stream.removeTrack(oldTrack);
-        oldTrack.stop();
-        stream.addTrack(track);
-        localVideo.srcObject = stream;
-        facingMode = nextMode;
-        replacement = null;
-      } catch (error) {
-        console.warn('Could not switch camera:', error.name);
-      } finally {
-        replacement?.getTracks().forEach(track => track.stop());
-        button.disabled = false;
-      }
-    });
 
     const params = new URLSearchParams(location.search);
     if (params.get('channel')) {

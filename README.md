@@ -15,7 +15,7 @@ A private family communication Progressive Web App (PWA), with Firebase Authenti
 
 1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
 2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
-3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v26`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v27`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
 4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
 5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
@@ -28,7 +28,7 @@ The designated active administrator sees **Admin** in the app header. They can r
 - Tap a name in the family presence bar to open a private chat. New private rooms are keyed by the two Firebase UIDs. Firestore requires a verified, approved participant to read them. The other participant must also be approved before a new message can be sent.
 - The Family Room still supports group messages. The Parent History tab remains read-only. The Son and Daughter History tabs are hidden, and their old messages stay in Firestore under the original permissions.
 - Chats open on the latest 50 messages. Use **Load earlier messages** to browse older history. Messages are written to Firestore. Selected retryable failures are queued locally. Unsent drafts addressed to legacy role rooms stay in the local outbox and are never sent to an inferred recipient.
-- Family Room voice and video calls connect the caller with the first approved member to answer. Other family members can still receive the ringing alert.
+- Family Room voice and video calls support up to four approved accounts, including the caller. The active-call banner lets family members join, reopen the call screen, or rejoin.
 
 ### Read receipts
 
@@ -36,7 +36,7 @@ Private messages display **Seen** once the other participant reaches the message
 
 ### Private-chat and read-receipt rollout
 
-Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v26`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
+Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v27`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
 
 ## Firestore presence
 
@@ -79,8 +79,10 @@ The footer shows the version currently loaded. The app shows a short notice with
 
 ## Family Room voice and video calls
 
-The authenticated Vercel endpoint creates a short-lived Firestore call signal and alerts other approved accounts. The first approved family member to answer joins the call. Only the two participating accounts can read the private WebRTC connection descriptions. ICE candidates travel inside those descriptions. Either participant can hang up. A call whose browsers stop renewing the connection expires automatically. Declining a ringing call dismisses it for that device.
+A Family Room call supports up to four accounts at once. The top banner shows the active call and the current participant count. **Minimize** keeps the connection open while you read chat. **Leave call** ends only your connection. Use **Rejoin** while the call is still active. The room remains available briefly after the last person leaves. The server writes join and leave events to the Family Room and expires disconnected sessions after 90 seconds. Newer sessions replace older sessions for the same account.
 
-The app uses STUN by default for direct connections. Some mobile carriers, VPNs, and restrictive networks require a TURN relay. To enable one, configure the Vercel Production variables `TURN_URLS` (comma-separated `turn:` or `turns:` URLs) and `TURN_SHARED_SECRET` (the matching coturn REST shared secret). The server issues time-limited credentials to verified active accounts. Keep the shared secret server-side. Direct calling does not require a Firebase billing upgrade. A TURN provider may charge separately.
+The authenticated Vercel endpoint alerts other approved accounts and creates separate WebRTC connections between pairs of current participants. Only those two accounts can read each pair's signaling data. Four-person video uses more bandwidth than a two-person call. Direct connections use STUN by default. Some carriers or restrictive networks require a TURN relay. To enable it, configure the Vercel Production variables `TURN_URLS` and `TURN_SHARED_SECRET` for a coturn-compatible relay. The server generates time-limited credentials. A TURN provider may charge separately.
 
-Publish the updated rules for the default Firestore database before deploying this revision. Reopen both apps, allow microphone or camera access, and test one voice and one video call. Confirm both phones show **Connected**, hear each other, and end the call when either hangs up. Also test across Wi-Fi and mobile data if you use both networks.
+Messages have a short chime and incoming group calls have a separate ringtone while the app is visible and you have interacted with it. Phone settings control the sound of background Web Push notifications.
+
+Publish the updated rules for the default Firestore database before deploying this revision. Reopen each device after deployment. Test a four-person voice call, leave and rejoin, and verify the Family Room join/leave messages. Repeat with video and test across Wi-Fi and mobile data.

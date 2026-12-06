@@ -266,6 +266,28 @@ service cloud.firestore {
           resource.data.get("calleeId", "") == request.auth.uid);
     }
 
+    match /groupCallSignals/family {
+      allow get: if isActiveMember();
+    }
+
+    function canReadGroupPair(pairId) {
+      let parts = pairId.split("~");
+      let group = get(/databases/$(database)/documents/groupCallSignals/family).data;
+      let first = group.members[parts[1]];
+      let second = group.members[parts[2]];
+      return group.callId == parts[0]
+        && request.auth.uid in [parts[1], parts[2]]
+        && first.sessionId == parts[3] && second.sessionId == parts[4]
+        && first.validUntil > request.time && second.validUntil > request.time;
+    }
+
+    // Only the two accounts in a current pair can read its connection data.
+    match /groupCallPeers/{pairId} {
+      allow get: if isActiveMember()
+        && pairId.matches("^group_[a-f0-9-]{36}~[A-Za-z0-9_-]{1,128}~[A-Za-z0-9_-]{1,128}~[a-f0-9-]{36}~[a-f0-9-]{36}$")
+        && canReadGroupPair(pairId);
+    }
+
     match /calls/{callId} {
       allow read: if isActiveMember()
         && request.auth.uid in resource.data.participantIds;
