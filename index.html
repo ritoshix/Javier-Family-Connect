@@ -262,7 +262,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
     import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, updateProfile, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, setDoc, updateDoc, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
     import { firebaseConfig, FAMILY_ADMIN_EMAIL } from "./firebase-config.js";
     const firebaseApp = initializeApp(firebaseConfig);
     const auth = getAuth(firebaseApp);
@@ -432,6 +432,7 @@
         renderPresenceBar();
         renderChannels();
         renderMessages();
+        subscribeToActiveRoom();
         checkPushBanner();
         pollServerSync();
         flushOutbox();
@@ -815,6 +816,8 @@
     ];
 
     let activeChannel = 'family';
+    let activeFirestoreMessages = [];
+    let unsubscribeRoomMessages = null;
     let lastHandledCallId = null;
     const syncChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('javier_connect_sync') : null;
 
@@ -870,16 +873,53 @@
           activeChannel = ch.id;
           updateActiveChannelHeader();
           renderChannels();
-          renderMessages();
+          subscribeToActiveRoom();
         });
         bar.appendChild(btn);
+      });
+    }
+
+    function subscribeToActiveRoom() {
+      if (unsubscribeRoomMessages) {
+        unsubscribeRoomMessages();
+        unsubscribeRoomMessages = null;
+      }
+      activeFirestoreMessages = [];
+      renderMessages();
+      if (!currentUser || !auth.currentUser) return;
+      const roomKey = getChannelKey(activeChannel);
+      const messagesQuery = query(
+        collection(db, 'rooms', roomKey, 'messages'),
+        orderBy('createdAt', 'asc'),
+        limit(200)
+      );
+      unsubscribeRoomMessages = onSnapshot(messagesQuery, (snapshot) => {
+        activeFirestoreMessages = snapshot.docs.map((item) => {
+          const data = item.data();
+          return {
+            id: item.id,
+            channel: roomKey,
+            senderId: data.senderId,
+            senderName: data.senderName || 'Family member',
+            senderEmoji: data.senderEmoji || '💬',
+            senderRole: data.senderRole || 'relative',
+            text: data.text || '',
+            isCallLog: !!data.isCallLog,
+            ts: data.createdAt?.toMillis?.() || data.ts || Date.now()
+          };
+        });
+        renderMessages();
+      }, (error) => {
+        console.error('Firestore room listener:', error);
+        const list = document.getElementById('messageList');
+        list.innerHTML = '<div class="text-center text-xs text-rose-500 mt-10">Unable to load this chat. Check your connection or room permissions.</div>';
       });
     }
 
     function renderMessages() {
       const list = document.getElementById('messageList');
       const key = getChannelKey(activeChannel);
-      const msgs = loadMessages().filter((m) => m.channel === key);
+      const msgs = activeFirestoreMessages;
       list.innerHTML = '';
 
       if (msgs.length === 0) {
@@ -930,20 +970,22 @@
       const remaining = [];
       for (const msg of q) {
         try {
-          const res = await fetch('./api/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'message', msg })
+          await addDoc(collection(db, 'rooms', msg.channel || 'family', 'messages'), {
+            senderId: msg.senderId,
+            senderName: msg.senderName,
+            senderEmoji: msg.senderEmoji || '💬',
+            senderRole: msg.senderRole || 'relative',
+            text: msg.text,
+            isCallLog: !!msg.isCallLog,
+            ts: msg.ts || Date.now(),
+            createdAt: serverTimestamp()
           });
-          if (!res.ok) remaining.push(msg);
-        } catch (e) {
+        } catch (error) {
           remaining.push(msg);
         }
       }
       localStorage.setItem(OUTBOX_KEY, JSON.stringify(remaining));
-      if (remaining.length === 0) {
-        document.getElementById('outboxBadge').classList.add('hidden');
-      }
+      document.getElementById('outboxBadge').classList.toggle('hidden', remaining.length === 0);
     }
 
     window.addEventListener('online', () => {
@@ -956,6 +998,20 @@
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-amber-400 inline-block';
       document.getElementById('onlineSummaryText').textContent = 'Offline • Messages Queued';
     });
+
+    async function writeFirestoreMessage(msg) {
+      const roomKey = msg.channel;
+      await addDoc(collection(db, 'rooms', roomKey, 'messages'), {
+        senderId: currentUser.id,
+        senderName: currentUser.name,
+        senderEmoji: currentUser.emoji,
+        senderRole: currentUser.role,
+        text: msg.text,
+        isCallLog: !!msg.isCallLog,
+        ts: msg.ts,
+        createdAt: serverTimestamp()
+      });
+    }
 
     async function postMessage(text, isCallLog = false) {
       if (!currentUser || !text.trim()) return;
@@ -970,21 +1026,16 @@
         isCallLog,
         ts: Date.now()
       };
-      const all = loadMessages();
-      all.push(msg);
-      saveMessages(all);
-      renderMessages();
-      if (syncChannel) syncChannel.postMessage({ type: 'NEW_MESSAGE', msg });
-
       try {
-        const res = await fetch('./api/push', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'message', msg })
-        });
-        if (!res.ok) queueOutbox(msg);
-      } catch (e) {
+        await writeFirestoreMessage(msg);
+      } catch (error) {
+        console.error('Firestore message send failed:', error);
         queueOutbox(msg);
+        const list = document.getElementById('messageList');
+        const notice = document.createElement('div');
+        notice.className = 'mx-auto rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800';
+        notice.textContent = 'Message queued. It will send when the connection is restored.';
+        list.appendChild(notice);
       }
     }
 
@@ -1006,22 +1057,7 @@
           renderPresenceBar();
           renderChannels();
         }
-        if (Array.isArray(data.messages) && data.messages.length > 0) {
-          const local = loadMessages();
-          const map = new Map(local.map((m) => [m.id, m]));
-          let added = false;
-          data.messages.forEach((m) => {
-            if (!map.has(m.id)) {
-              map.set(m.id, m);
-              added = true;
-            }
-          });
-          if (added) {
-            const merged = Array.from(map.values()).sort((a, b) => a.ts - b.ts);
-            saveMessages(merged);
-            renderMessages();
-          }
-        }
+
         if (data.activeCall && data.activeCall.from && data.activeCall.from.id !== currentUser.id) {
           if (lastHandledCallId !== data.activeCall.callId && Date.now() - data.activeCall.ts < 45000) {
             lastHandledCallId = data.activeCall.callId;
