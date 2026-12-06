@@ -42,6 +42,33 @@ service cloud.firestore {
         );
     }
 
+    function activeProfile(data) {
+      return data.status == "active" && data.role in ["admin", "member"];
+    }
+
+    function rosterPath(userId) {
+      return /databases/$(database)/documents/presenceMembers/$(userId);
+    }
+
+    function normalizedFamilyRole(data) {
+      let role = data.get("familyRole", "relative");
+      return role in ["parent", "son", "daughter", "relative"] ? role : "relative";
+    }
+
+    function matchesRoster(roster, user) {
+      return roster.keys().hasAll(["displayName", "familyRole"])
+        && roster.keys().hasOnly(["displayName", "familyRole"])
+        && roster.displayName is string
+        && roster.displayName == user.displayName
+        && roster.familyRole == normalizedFamilyRole(user);
+    }
+
+    function keepsRosterInSync(userId, user) {
+      return activeProfile(user)
+        ? matchesRoster(getAfter(rosterPath(userId)).data, user)
+        : !existsAfter(rosterPath(userId));
+    }
+
     match /users/{userId} {
       // The initial administrator can bootstrap their own profile only after
       // verifying the matching email address. Other accounts start pending.
@@ -54,6 +81,7 @@ service cloud.firestore {
         ])
         && request.resource.data.uid == userId
         && request.resource.data.displayName is string
+        && keepsRosterInSync(userId, request.resource.data)
         && (
           (
             request.auth.token.email == "christianmjavier@gmail.com"
@@ -74,7 +102,8 @@ service cloud.firestore {
 
       // Members may update only their display name. Admin can manage member
       // status/role, but cannot remove or demote the designated first admin.
-      allow update: if (
+      allow update: if keepsRosterInSync(userId, request.resource.data) && (
+        (
           isAdmin()
           && userId != request.auth.uid
           && request.resource.data.role == resource.data.role
@@ -88,10 +117,12 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(["displayName"])
           && request.resource.data.displayName is string
-        );
+        )
+      );
 
       allow delete: if isAdmin()
-        && userId != request.auth.uid;
+        && userId != request.auth.uid
+        && !existsAfter(rosterPath(userId));
     }
 
     match /rooms/{roomId}/messages/{messageId} {
@@ -127,16 +158,34 @@ service cloud.firestore {
         && (isAdmin() || resource.data.senderId == request.auth.uid);
     }
 
-    match /presence/{userId} {
+    // Only directory fields are shared. Account emails stay in /users.
+    match /presenceMembers/{userId} {
       allow read: if isActiveMember();
+      allow create, update: if (isAdmin() || (signedIn() && request.auth.uid == userId))
+        && existsAfter(/databases/$(database)/documents/users/$(userId))
+        && activeProfile(getAfter(/databases/$(database)/documents/users/$(userId)).data)
+        && matchesRoster(
+          request.resource.data, getAfter(/databases/$(database)/documents/users/$(userId)).data
+        );
+      allow delete: if isAdmin()
+        && (
+          !existsAfter(/databases/$(database)/documents/users/$(userId))
+          || !activeProfile(getAfter(/databases/$(database)/documents/users/$(userId)).data)
+        );
+    }
+
+    match /presence/{userId}/devices/{deviceId} {
+      allow read: if isActiveMember()
+        && exists(/databases/$(database)/documents/presenceMembers/$(userId));
+
       allow create, update: if isActiveMember()
         && request.auth.uid == userId
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasOnly([
-          "uid", "displayName", "familyRole", "online", "lastSeen"
-        ]);
-      allow delete: if isAdmin()
-        || (signedIn() && request.auth.uid == userId);
+        && exists(/databases/$(database)/documents/presenceMembers/$(userId))
+        && deviceId.matches("^[0-9a-f]{32}$")
+        && request.resource.data.keys().hasAll(["online", "lastSeen"])
+        && request.resource.data.keys().hasOnly(["online", "lastSeen"])
+        && request.resource.data.online is bool
+        && request.resource.data.lastSeen == request.time;
     }
 
     match /calls/{callId} {

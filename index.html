@@ -18,6 +18,9 @@
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; }
     .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 12px); }
     .safe-top { padding-top: env(safe-area-inset-top, 12px); }
+    @media (max-width: 420px) {
+      #lockedUserBadge { display: none; }
+    }
     @keyframes pulseRing {
       0% { transform: scale(0.95); opacity: 0.85; }
       70% { transform: scale(1.25); opacity: 0; }
@@ -117,19 +120,19 @@
   </div>
 
   <!-- MAIN APP SHELL -->
-  <header class="safe-top bg-indigo-600 text-white px-4 py-3 shadow-md flex items-center justify-between shrink-0">
+  <header class="safe-top bg-indigo-600 text-white px-4 py-3 shadow-md flex items-center justify-between shrink-0 max-[375px]:flex-col max-[375px]:items-stretch max-[375px]:gap-2">
     <div class="flex items-center gap-2.5 min-w-0">
       <img src="./icons/icon-192.png" alt="Logo" class="w-9 h-9 rounded-xl bg-white/10 p-0.5 shrink-0" />
       <div class="truncate">
         <div class="font-bold text-base leading-tight truncate">Javier Family Connect</div>
         <div class="text-[11px] text-indigo-200 flex items-center gap-1.5">
           <span id="connDot" class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
-          <span id="onlineSummaryText">1 Online • Family Line</span>
+          <span id="onlineSummaryText">Loading family presence…</span>
         </div>
       </div>
     </div>
 
-    <div class="flex items-center gap-1.5 shrink-0">
+    <div class="flex items-center gap-1.5 shrink-0 pl-2 max-[375px]:justify-between max-[375px]:pl-0">
       <button id="adminDashboardBtn" class="hidden px-2.5 py-1.5 rounded-xl bg-white text-indigo-700 text-xs font-bold shadow-sm" type="button">Admin</button>
       <button id="enablePushBtn" class="px-2.5 py-1.5 rounded-xl bg-amber-400 text-slate-950 hover:bg-amber-300 text-xs font-bold transition" title="Enable Background Alerts">
         🔔 Alerts
@@ -137,11 +140,11 @@
       <button id="headerInstallBtn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold transition">
         Install
       </button>
-      <div id="lockedUserBadge" class="flex items-center gap-1.5 bg-indigo-800/80 border border-indigo-400/30 px-2.5 py-1.5 rounded-full text-xs font-semibold" title="Device identity locked">
+      <div id="lockedUserBadge" class="flex items-center gap-1.5 bg-indigo-800/80 border border-indigo-400/30 px-2.5 py-1.5 rounded-full text-xs font-semibold" title="Signed-in family account">
         <span id="badgeEmoji">🛡️</span>
-        <span id="badgeName" class="max-w-[80px] truncate">Locked</span>
-        <span class="text-indigo-300 text-[10px]">🔒</span>
+        <span id="badgeName" class="max-w-[80px] truncate">Account</span>
       </div>
+      <button id="headerSignOutBtn" class="hidden px-2 py-1.5 rounded-xl bg-white/15 text-xs font-semibold whitespace-nowrap" type="button" aria-label="Sign out" title="Sign out">Sign out</button>
     </div>
   </header>
 
@@ -262,8 +265,9 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
     import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, updateProfile, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, updateDoc, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, writeBatch, runTransaction, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
     import { firebaseConfig, FAMILY_ADMIN_EMAIL } from "./firebase-config.js";
+    import { createPresence, FAMILY_ROLES, familyRoleDetails, isActiveProfile, rosterFields } from "./presence.js";
     const firebaseApp = initializeApp(firebaseConfig);
     const auth = getAuth(firebaseApp);
     const db = getFirestore(firebaseApp);
@@ -304,31 +308,13 @@
     document.getElementById('closeInstallModal').addEventListener('click', () => document.getElementById('installModal').classList.add('hidden'));
     document.getElementById('closeInstallModalBottom').addEventListener('click', () => document.getElementById('installModal').classList.add('hidden'));
 
-    // --- ONE-TIME DEVICE IDENTITY LOCK ---
-    const LOCK_KEY = 'javier_family_connect_locked_user';
-    const LEGACY_KEY = 'family_connect_locked_user';
-    const MSG_KEY = 'javier_family_connect_messages';
     const OUTBOX_KEY = 'javier_family_connect_outbox';
-    const PRESENCE_KEY = 'javier_family_connect_presence';
-
-    function getLockedUser() {
-      try {
-        const raw = localStorage.getItem(LOCK_KEY) || localStorage.getItem(LEGACY_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.name && parsed.role) {
-          localStorage.setItem(LOCK_KEY, JSON.stringify(parsed));
-          return parsed;
-        }
-      } catch (e) {}
-      return null;
-    }
-
     let currentUser = null;
-    let selectedRole = { role: 'parent', emoji: '🛡️', defaultName: 'Mom / Dad' };
+    let unsubscribeProfile = null;
+    let authGeneration = 0;
+    let callPollTimer = null;
 
     const setupOverlay = document.getElementById('setupOverlay');
-    const setupNameInput = document.getElementById('setupNameInput');
 
     // Firebase Authentication replaces the legacy one-device identity lock.
     setupOverlay.classList.add('hidden');
@@ -339,6 +325,7 @@
     const authPassword = document.getElementById('authPassword');
     const authRole = document.getElementById('authFamilyRole');
     const authSignOutBtn = document.getElementById('authSignOutBtn');
+    const headerSignOutBtn = document.getElementById('headerSignOutBtn');
 
     function showAuthNotice(message, isError = false) {
       authNotice.textContent = message;
@@ -377,37 +364,112 @@
       } catch (error) { showAuthNotice(authErrorMessage(error), true); }
     });
 
-    authSignOutBtn.addEventListener('click', async () => { await signOut(auth); });
+    async function signOutFamilyAccount(event) {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await presence.markOffline();
+        await signOut(auth);
+        authNotice.classList.add('hidden');
+      } catch (error) {
+        presence.resume();
+        window.alert(authErrorMessage(error));
+      } finally {
+        button.disabled = false;
+      }
+    }
 
-    onAuthStateChanged(auth, async (firebaseUser) => {
-      if (!firebaseUser) {
-        currentUser = null;
-        if (unsubscribeRoomMessages) {
-          unsubscribeRoomMessages();
-          unsubscribeRoomMessages = null;
-        }
-        activeFirestoreMessages = [];
-        renderMessages();
-        document.getElementById('adminDashboardBtn').classList.add('hidden');
-        document.getElementById('adminDashboardModal').classList.add('hidden');
-        authGate.classList.remove('hidden');
-        authSignOutBtn.classList.add('hidden');
+    authSignOutBtn.addEventListener('click', signOutFamilyAccount);
+    headerSignOutBtn.addEventListener('click', signOutFamilyAccount);
+
+    function clearFamilySession() {
+      currentUser = null;
+      presence.stop();
+      clearInterval(callPollTimer);
+      callPollTimer = null;
+      unsubscribeRoomMessages?.();
+      unsubscribeRoomMessages = null;
+      activeFirestoreMessages = [];
+      renderMessages();
+      headerSignOutBtn.classList.add('hidden');
+      document.getElementById('adminDashboardBtn').classList.add('hidden');
+      document.getElementById('adminDashboardModal').classList.add('hidden');
+      document.getElementById('adminApprovalPanel')?.remove();
+      document.getElementById('callOverlay').classList.add('hidden');
+      clearInterval(callTimerInterval);
+      releaseScreenWakeLock();
+      localStream?.getTracks().forEach(track => track.stop());
+      localStream = null;
+      localVideo.srcObject = null;
+      lastHandledCallId = null;
+      document.getElementById('badgeName').textContent = 'Account';
+      document.getElementById('badgeEmoji').textContent = '👤';
+      authGate.classList.remove('hidden');
+    }
+
+    function applyFamilyProfile(firebaseUser, profile) {
+      if (!isActiveProfile(profile)) {
+        if (currentUser) clearFamilySession();
+        const message = profile?.status === 'suspended'
+          ? 'Your account has been suspended by the Family Admin.'
+          : 'Your account is awaiting Family Admin approval.';
+        showAuthNotice(message);
         return;
       }
-      authSignOutBtn.classList.remove('hidden');
+
+      const previous = currentUser;
+      const role = profile.familyRole || 'parent';
+      currentUser = {
+        id: firebaseUser.uid, uid: firebaseUser.uid, email: firebaseUser.email,
+        role, accountRole: profile.role, emoji: familyRoleDetails(role).emoji,
+        name: profile.displayName || firebaseUser.displayName || 'Family Member'
+      };
+      applyLockedUserUI(currentUser);
+      if (activeChannel === role) activeChannel = 'family';
+      if (!previous || previous.role !== role) {
+        renderChannels();
+        subscribeToActiveRoom();
+      }
+      if (previous) return;
+
+      authGate.classList.add('hidden');
+      headerSignOutBtn.classList.remove('hidden');
+      presence.start(firebaseUser.uid);
+      checkPushBanner();
+      pollServerSync();
+      callPollTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') pollServerSync();
+      }, 3500);
+      flushOutbox();
+
+      if (profile.role === 'admin' && firebaseUser.email.toLowerCase() === FAMILY_ADMIN_EMAIL.toLowerCase()) {
+        document.getElementById('adminDashboardBtn').classList.remove('hidden');
+        loadPendingFamilyMembers();
+        backfillPresenceRoster().catch(error => console.warn('Firestore presence roster setup:', error));
+      }
+    }
+
+    onAuthStateChanged(auth, async firebaseUser => {
+      const generation = ++authGeneration;
+      unsubscribeProfile?.();
+      unsubscribeProfile = null;
+      clearFamilySession();
+      authSignOutBtn.classList.toggle('hidden', !firebaseUser);
+      if (!firebaseUser) return;
       if (!firebaseUser.emailVerified) {
-        authGate.classList.remove('hidden');
         showAuthNotice('Please verify your email using the link we sent, then sign in again.');
         return;
       }
+
       try {
         const profileRef = doc(db, 'users', firebaseUser.uid);
-        let profileSnap = await getDoc(profileRef);
-        if (!profileSnap.exists()) {
+        const existing = await getDoc(profileRef);
+        if (generation !== authGeneration) return;
+        if (!existing.exists()) {
           const isInitialAdmin = firebaseUser.email.toLowerCase() === FAMILY_ADMIN_EMAIL.toLowerCase();
           let registrationDraft = {};
           try { registrationDraft = JSON.parse(localStorage.getItem('jfc_registration_profile') || '{}'); } catch (e) {}
-          await setDoc(profileRef, {
+          const profile = {
             uid: firebaseUser.uid,
             email: firebaseUser.email,
             displayName: firebaseUser.displayName || registrationDraft.displayName || firebaseUser.email.split('@')[0],
@@ -415,47 +477,57 @@
             status: isInitialAdmin ? 'active' : 'pending',
             familyRole: isInitialAdmin ? 'parent' : (registrationDraft.familyRole || 'relative'),
             createdAt: serverTimestamp()
-          });
-          profileSnap = await getDoc(profileRef);
+          };
+          const batch = writeBatch(db);
+          batch.set(profileRef, profile);
+          if (isInitialAdmin) batch.set(doc(db, 'presenceMembers', firebaseUser.uid), rosterFields(profile));
+          await batch.commit();
+          if (generation !== authGeneration) return;
           localStorage.removeItem('jfc_registration_profile');
         }
-        const profile = profileSnap.data();
-        if (profile.status !== 'active') {
-          currentUser = null;
-          authGate.classList.remove('hidden');
-          showAuthNotice('Your account is awaiting Family Admin approval.');
-          return;
-        }
-        currentUser = {
-          id: firebaseUser.uid, uid: firebaseUser.uid, email: firebaseUser.email,
-          role: profile.familyRole || 'parent', accountRole: profile.role,
-          emoji: (FAMILY_ROLES.find((r) => r.role === profile.familyRole) || {}).emoji || '👤',
-          name: profile.displayName || firebaseUser.displayName || 'Family Member'
-        };
-        localStorage.setItem(LOCK_KEY, JSON.stringify(currentUser));
-        authGate.classList.add('hidden');
-        setupOverlay.classList.add('hidden');
-        applyLockedUserUI(currentUser);
-        sendHeartbeat('online');
-        renderPresenceBar();
-        renderChannels();
-        renderMessages();
-        subscribeToActiveRoom();
-        checkPushBanner();
-        pollServerSync();
-        flushOutbox();
-        const adminButton = document.getElementById('adminDashboardBtn');
-        if (profile.role === 'admin' && firebaseUser.email.toLowerCase() === FAMILY_ADMIN_EMAIL.toLowerCase()) {
-          adminButton.classList.remove('hidden');
-          loadPendingFamilyMembers();
-        } else {
-          adminButton.classList.add('hidden');
-        }
+
+        unsubscribeProfile = onSnapshot(profileRef, snapshot => {
+          if (generation === authGeneration && !snapshot.metadata.hasPendingWrites) {
+            applyFamilyProfile(firebaseUser, snapshot.data());
+          }
+        }, error => {
+          if (generation !== authGeneration) return;
+          clearFamilySession();
+          showAuthNotice('Could not load your family profile: ' + authErrorMessage(error), true);
+        });
       } catch (error) {
-        authGate.classList.remove('hidden');
+        if (generation !== authGeneration) return;
         showAuthNotice('Could not load your family profile: ' + authErrorMessage(error), true);
       }
     });
+
+    async function updateFamilyAccount(uid, changes) {
+      const profileRef = doc(db, 'users', uid);
+      const rosterRef = doc(db, 'presenceMembers', uid);
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(profileRef);
+        if (!snapshot.exists()) throw new Error('This family account no longer exists.');
+        const profile = { ...snapshot.data(), ...changes };
+        transaction.update(profileRef, changes);
+        if (isActiveProfile(profile)) transaction.set(rosterRef, rosterFields(profile));
+        else transaction.delete(rosterRef);
+      });
+    }
+
+    async function backfillPresenceRoster() {
+      const [profiles, roster] = await Promise.all([
+        getDocs(query(collection(db, 'users'), where('status', '==', 'active'))),
+        getDocs(collection(db, 'presenceMembers'))
+      ]);
+      const rosterUids = new Set(roster.docs.map(entry => entry.id));
+      const missing = profiles.docs.filter(profile => isActiveProfile(profile.data()) && !rosterUids.has(profile.id));
+      await Promise.all(missing.map(profile => runTransaction(db, async transaction => {
+        const latest = await transaction.get(profile.ref);
+        if (isActiveProfile(latest.data())) {
+          transaction.set(doc(db, 'presenceMembers', profile.id), rosterFields(latest.data()));
+        }
+      })));
+    }
 
     const adminDashboardModal = document.getElementById('adminDashboardModal');
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
@@ -532,7 +604,7 @@
           save.addEventListener('click', async () => {
             save.disabled=true; save.textContent='Saving…';
             try {
-              await updateDoc(doc(db,'users',member.id), { familyRole: role.value, status: state.value });
+              await updateFamilyAccount(member.id, { familyRole: role.value, status: state.value });
               showAdminDashboardNotice('Updated ' + (member.displayName || member.email) + '.');
               await loadAdminDashboard();
             } catch (error) {
@@ -556,8 +628,10 @@
     adminDashboardModal.addEventListener('click', (event) => { if (event.target === adminDashboardModal) adminDashboardModal.classList.add('hidden'); });
 
     async function loadPendingFamilyMembers() {
+      const generation = authGeneration;
       try {
         const pending = await getDocs(query(collection(db, 'users'), where('status', '==', 'pending')));
+        if (generation !== authGeneration || currentUser?.accountRole !== 'admin') return;
         const previous = document.getElementById('adminApprovalPanel');
         if (previous) previous.remove();
         if (pending.empty) return;
@@ -579,8 +653,14 @@
           button.className = 'shrink-0 rounded-lg bg-indigo-600 px-2 py-1 text-[11px] font-bold text-white';
           button.textContent = 'Approve';
           button.addEventListener('click', async () => {
-            await updateDoc(doc(db, 'users', item.id), { status: 'active' });
-            row.remove();
+            button.disabled = true;
+            try {
+              await updateFamilyAccount(item.id, { status: 'active' });
+              row.remove();
+            } catch (error) {
+              button.disabled = false;
+              window.alert(authErrorMessage(error));
+            }
           });
           row.append(label, button);
           panel.appendChild(row);
@@ -659,168 +739,84 @@
     document.getElementById('enablePushBtn').addEventListener('click', enableBackgroundAlerts);
     document.getElementById('bannerEnablePushBtn').addEventListener('click', enableBackgroundAlerts);
 
-    // --- FAMILY PRESENCE ("WHO'S ONLINE") ---
-    const FAMILY_ROLES = [
-      { role: 'parent', defaultName: 'Mom / Dad', emoji: '🛡️' },
-      { role: 'son', defaultName: 'Son', emoji: '🚀' },
-      { role: 'daughter', defaultName: 'Daughter', emoji: '🌸' }
-    ];
-    const ONLINE_THRESHOLD_MS = 25000; // Considered online if seen within last 25 seconds
-
-    function loadPresenceMap() {
-      try {
-        return JSON.parse(localStorage.getItem(PRESENCE_KEY)) || {};
-      } catch (e) {
-        return {};
-      }
-    }
-
-    function savePresenceMap(map) {
-      localStorage.setItem(PRESENCE_KEY, JSON.stringify(map));
-    }
-
-    function mergePresence(incomingMap) {
-      if (!incomingMap || typeof incomingMap !== 'object') return;
-      const local = loadPresenceMap();
-      Object.entries(incomingMap).forEach(([role, info]) => {
-        if (!info) return;
-        if (!local[role] || (info.lastSeen && info.lastSeen >= (local[role].lastSeen || 0))) {
-          local[role] = info;
-        }
-      });
-      savePresenceMap(local);
-    }
+    // --- FAMILY PRESENCE ---
+    let familyPresence = [];
+    let presenceStatus = 'idle';
+    const presence = createPresence(db, (members, status) => {
+      familyPresence = members;
+      presenceStatus = status;
+      renderPresenceBar();
+    });
 
     function formatLastSeen(ts) {
       if (!ts) return 'Not yet active';
-      const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-      if (diffSec < 60) return 'Just now';
-      const mins = Math.floor(diffSec / 60);
-      if (mins < 60) return `${mins}m ago`;
-      const hrs = Math.floor(mins / 60);
-      if (hrs < 24) return `${hrs}h ago`;
-      return `${Math.floor(hrs / 24)}d ago`;
-    }
-
-    function isRoleOnline(role) {
-      if (currentUser && currentUser.role === role && document.visibilityState === 'visible') {
-        return true;
-      }
-      const map = loadPresenceMap();
-      const entry = map[role];
-      if (!entry || !entry.lastSeen) return false;
-      if (entry.status === 'away') return false;
-      return (Date.now() - entry.lastSeen) < ONLINE_THRESHOLD_MS;
+      const minutes = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+      if (minutes < 1) return 'Last seen just now';
+      if (minutes < 60) return `Last seen ${minutes}m ago`;
+      const hours = Math.floor(minutes / 60);
+      return hours < 24 ? `Last seen ${hours}h ago` : `Last seen ${Math.floor(hours / 24)}d ago`;
     }
 
     function renderPresenceBar() {
       const container = document.getElementById('presenceList');
-      const map = loadPresenceMap();
-      container.innerHTML = '';
-      let onlineCount = 0;
+      const members = [...familyPresence].sort((a, b) =>
+        Number(b.uid === currentUser?.uid) - Number(a.uid === currentUser?.uid) ||
+        a.displayName.localeCompare(b.displayName));
+      container.replaceChildren();
 
-      FAMILY_ROLES.forEach((member) => {
-        const isMe = currentUser && currentUser.role === member.role;
-        const entry = map[member.role] || {};
-        const displayName = isMe ? `${currentUser.name} (You)` : (entry.name || member.defaultName);
-        const emoji = isMe ? currentUser.emoji : (entry.emoji || member.emoji);
-        const online = isRoleOnline(member.role);
-        if (online) onlineCount++;
-
-        const statusLabel = online ? 'Online' : formatLastSeen(entry.lastSeen);
-        const pill = document.createElement('button');
-        pill.type = 'button';
-        pill.className = `flex items-center gap-2 px-2.5 py-1 rounded-full border text-left transition shrink-0 ${
-          online
-            ? 'bg-emerald-950/70 border-emerald-500/40 text-white'
-            : 'bg-slate-800/80 border-slate-700 text-slate-300'
+      for (const member of members) {
+        const isMe = member.uid === currentUser?.uid;
+        const displayName = (member.displayName || 'Family Member') + (isMe ? ' (You)' : '');
+        const role = familyRoleDetails(member.familyRole);
+        const canOpenRoleChat = currentUser && !isMe && role.id !== currentUser.role;
+        const pill = document.createElement(canOpenRoleChat ? 'button' : 'div');
+        pill.className = `flex items-center gap-2 px-2.5 py-1 rounded-full border text-left shrink-0 ${
+          member.online ? 'bg-emerald-950/70 border-emerald-500/40 text-white' : 'bg-slate-800/80 border-slate-700 text-slate-300'
         }`;
         pill.innerHTML = `
-          <span class="relative flex h-2.5 w-2.5 shrink-0">
-            ${online ? '<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>' : ''}
-            <span class="relative inline-flex rounded-full h-2.5 w-2.5 ${online ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
+          <span aria-hidden="true" class="h-2.5 w-2.5 rounded-full shrink-0 ${member.online ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
+          <span aria-hidden="true" class="text-xs">${role.emoji}</span>
+          <span class="leading-none">
+            <span class="block text-[11px] font-bold truncate max-w-[160px]">${escapeHtml(displayName)}</span>
+            <span class="block text-[9px] mt-0.5">${role.label} • <span class="presence-detail"></span></span>
           </span>
-          <span class="text-xs">${emoji}</span>
-          <div class="leading-none">
-            <div class="text-[11px] font-bold truncate max-w-[95px]">${escapeHtml(displayName)}</div>
-            <div class="text-[9px] ${online ? 'text-emerald-300' : 'text-slate-400'} mt-0.5">${statusLabel}</div>
-          </div>
         `;
-        if (!isMe) {
-          pill.title = `Open chat with ${displayName}`;
-          pill.addEventListener('click', () => {
-            activeChannel = member.role;
-            updateActiveChannelHeader();
-            renderChannels();
-            subscribeToActiveRoom();
-          });
+        const detail = pill.querySelector('.presence-detail');
+        detail.textContent = !member.loaded ? 'Status unknown' : member.online ? 'Online' :
+          member.lastSeen ? `Offline · ${formatLastSeen(member.lastSeen)}` : 'Offline · Not yet active';
+        if (member.lastSeen) detail.title = new Date(member.lastSeen).toLocaleString();
+        if (canOpenRoleChat) {
+          pill.type = 'button';
+          pill.title = `Open ${role.label} role chat`;
+          pill.setAttribute('aria-label', `${displayName}, ${role.label}, ${detail.textContent}. Open ${role.label} role chat`);
+          pill.addEventListener('click', () => selectChannel(role.id));
         }
         container.appendChild(pill);
-      });
+      }
 
-      document.getElementById('onlineSummaryText').textContent = `${onlineCount} of 3 Online • Family Line`;
-      updateActiveChannelHeader();
+      const online = members.filter(member => member.online).length;
+      const summary = !navigator.onLine ? 'Offline' : {
+        idle: 'Family presence',
+        loading: 'Loading family presence…',
+        unavailable: 'Presence unavailable',
+        'awaiting-roster': 'Presence setup pending',
+        ready: `${online} of ${members.length} online`
+      }[presenceStatus];
+      document.getElementById('onlineSummaryText').textContent = summary;
+      updateActiveChannelHeader(online);
     }
 
-    function updateActiveChannelHeader() {
-      const ch = CHANNELS.find((c) => c.id === activeChannel) || CHANNELS[0];
-      const map = loadPresenceMap();
-      const entry = map[ch.id] || {};
-      const label = (ch.id !== 'family' && entry.name) ? entry.name : ch.label;
-      document.getElementById('activeChannelLabel').textContent = label;
-
-      const subEl = document.getElementById('activeChannelPresence');
-      if (ch.id === 'family') {
-        const count = FAMILY_ROLES.filter((m) => isRoleOnline(m.role)).length;
-        subEl.textContent = `• ${count} online now`;
-        subEl.className = 'text-[11px] text-emerald-600 font-semibold';
-      } else {
-        const online = isRoleOnline(ch.id);
-        subEl.textContent = online ? '• Online now' : `• ${formatLastSeen(entry.lastSeen)}`;
-        subEl.className = `text-[11px] font-semibold ${online ? 'text-emerald-600' : 'text-slate-400'}`;
-      }
-    }
-
-    async function sendHeartbeat(status = 'online') {
-      if (!currentUser) return;
-      const entry = {
-        id: currentUser.id,
-        role: currentUser.role,
-        name: currentUser.name,
-        emoji: currentUser.emoji,
-        status,
-        lastSeen: Date.now()
-      };
-      mergePresence({ [currentUser.role]: entry });
-      renderPresenceBar();
-      renderChannels();
-
-      if (syncChannel) {
-        syncChannel.postMessage({ type: 'PRESENCE_UPDATE', presence: { [currentUser.role]: entry } });
-      }
-      try {
-        const res = await fetch('./api/push', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'heartbeat', user: currentUser, status })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.presence) {
-            mergePresence(data.presence);
-            renderPresenceBar();
-            renderChannels();
-          }
-        }
-      } catch (e) {}
+    function updateActiveChannelHeader(online = familyPresence.filter(member => member.online).length) {
+      const channel = CHANNELS.find(item => item.id === activeChannel) || CHANNELS[0];
+      document.getElementById('activeChannelLabel').textContent = channel.label;
+      document.getElementById('activeChannelPresence').textContent =
+        channel.id === 'family' && presenceStatus === 'ready' && navigator.onLine ? `• ${online} online now` : '';
     }
 
     // --- CHANNELS, REAL-TIME SYNC & OFFLINE OUTBOX ---
     const CHANNELS = [
       { id: 'family', label: 'Family Room', emoji: '🏠' },
-      { id: 'parent', label: 'Mom / Dad', emoji: '🛡️' },
-      { id: 'son', label: 'Son', emoji: '🚀' },
-      { id: 'daughter', label: 'Daughter', emoji: '🌸' }
+      ...FAMILY_ROLES.map(role => ({ ...role, label: `${role.label} chat` }))
     ];
 
     let activeChannel = 'family';
@@ -829,62 +825,35 @@
     let lastHandledCallId = null;
     const syncChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('javier_connect_sync') : null;
 
-    function loadMessages() {
-      try {
-        return JSON.parse(localStorage.getItem(MSG_KEY)) || [
-          {
-            id: 'welcome_1',
-            channel: 'family',
-            senderName: 'Javier Family Connect',
-            senderEmoji: '🏠',
-            senderRole: 'system',
-            text: 'Welcome to Javier Family Connect! You can see who is online at the top and start a voice or video call anytime.',
-            ts: Date.now()
-          }
-        ];
-      } catch (e) {
-        return [];
-      }
-    }
-
-    function saveMessages(msgs) {
-      localStorage.setItem(MSG_KEY, JSON.stringify(msgs.slice(-200)));
-    }
-
     function getChannelKey(chId) {
       if (chId === 'family' || !currentUser) return 'family';
       const pair = [currentUser.role, chId].sort().join('_');
       return 'dm_' + pair;
     }
 
+    function selectChannel(channelId) {
+      if (activeChannel === channelId) return;
+      activeChannel = channelId;
+      updateActiveChannelHeader();
+      renderChannels();
+      subscribeToActiveRoom();
+    }
+
     function renderChannels() {
       const bar = document.getElementById('channelBar');
-      const map = loadPresenceMap();
-      bar.innerHTML = '';
-      CHANNELS.forEach((ch) => {
-        if (currentUser && ch.id === currentUser.role) return;
-        const btn = document.createElement('button');
-        const active = activeChannel === ch.id;
-        const entry = map[ch.id] || {};
-        const label = (ch.id !== 'family' && entry.name) ? entry.name : ch.label;
-        const online = ch.id !== 'family' && isRoleOnline(ch.id);
-
-        btn.className = `px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shrink-0 transition ${
-          active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+      bar.replaceChildren();
+      CHANNELS.forEach(channel => {
+        if (channel.id === currentUser?.role) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition ${
+          activeChannel === channel.id ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
         }`;
-        btn.innerHTML = `
-          <span>${entry.emoji || ch.emoji}</span>
-          <span>${escapeHtml(label)}</span>
-          ${online ? `<span class="w-2 h-2 rounded-full ${active ? 'bg-emerald-300' : 'bg-emerald-500'} inline-block" title="Online"></span>` : ''}
-        `;
-        btn.addEventListener('click', () => {
-          activeChannel = ch.id;
-          updateActiveChannelHeader();
-          renderChannels();
-          subscribeToActiveRoom();
-        });
-        bar.appendChild(btn);
+        button.textContent = `${channel.emoji} ${channel.label}`;
+        button.addEventListener('click', () => selectChannel(channel.id));
+        bar.appendChild(button);
       });
+      updateActiveChannelHeader();
     }
 
     function subscribeToActiveRoom() {
@@ -926,7 +895,6 @@
 
     function renderMessages() {
       const list = document.getElementById('messageList');
-      const key = getChannelKey(activeChannel);
       const msgs = activeFirestoreMessages;
       list.innerHTML = '';
 
@@ -998,13 +966,13 @@
 
     window.addEventListener('online', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-emerald-400 inline-block';
-      sendHeartbeat('online');
-      flushOutbox();
+      presence.refresh();
+      if (currentUser) flushOutbox();
     });
 
     window.addEventListener('offline', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-amber-400 inline-block';
-      document.getElementById('onlineSummaryText').textContent = 'Offline • Messages Queued';
+      presence.refresh();
     });
 
     async function writeFirestoreMessage(msg) {
@@ -1068,63 +1036,29 @@
     });
 
     async function pollServerSync() {
-      if (!currentUser) return;
+      const uid = currentUser?.uid;
+      if (!uid) return;
       try {
         const res = await fetch('./api/push?action=sync');
         if (!res.ok) return;
-        const data = await res.json();
-        if (data.presence) {
-          mergePresence(data.presence);
-          renderPresenceBar();
-          renderChannels();
-        }
-
-        if (data.activeCall && data.activeCall.from && data.activeCall.from.id !== currentUser.id) {
-          if (lastHandledCallId !== data.activeCall.callId && Date.now() - data.activeCall.ts < 45000) {
-            lastHandledCallId = data.activeCall.callId;
-            showIncomingCall(data.activeCall);
-          }
+        const { activeCall } = await res.json();
+        if (currentUser?.uid !== uid) return;
+        if (activeCall?.from && activeCall.from.id !== uid &&
+            lastHandledCallId !== activeCall.callId && Date.now() - activeCall.ts < 45000) {
+          lastHandledCallId = activeCall.callId;
+          showIncomingCall(activeCall);
         }
       } catch (e) {}
     }
 
-    // Presence heartbeat & polling loops
-    setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        sendHeartbeat('online');
-        pollServerSync();
-      } else {
-        renderPresenceBar();
-      }
-    }, 10000);
-
-    setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        pollServerSync();
-        renderPresenceBar();
-      }
-    }, 3500);
-
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        sendHeartbeat('online');
+      presence.refresh();
+      if (currentUser && document.visibilityState === 'visible') {
         pollServerSync();
         flushOutbox();
-      } else {
-        sendHeartbeat('away');
       }
     });
-
-    window.addEventListener('beforeunload', () => {
-      if (!currentUser) return;
-      try {
-        navigator.sendBeacon('./api/push', JSON.stringify({
-          action: 'heartbeat',
-          user: currentUser,
-          status: 'away'
-        }));
-      } catch (e) {}
-    });
+    window.addEventListener('pageshow', presence.refresh);
 
     // --- VOICE & VIDEO CALLING WITH SCREEN WAKE LOCK ---
     let localStream = null;
@@ -1174,12 +1108,10 @@
       callSeconds = 0;
 
       const ch = CHANNELS.find((c) => c.id === activeChannel) || CHANNELS[0];
-      const map = loadPresenceMap();
-      const peerName = (ch.id !== 'family' && map[ch.id]?.name) ? map[ch.id].name : ch.label;
 
       document.getElementById('callModeBadge').textContent = videoMode ? '📹 Video Call' : '📞 Voice Call';
-      document.getElementById('callPeerTitle').textContent = peerName;
-      document.getElementById('callAvatarEmoji').textContent = map[ch.id]?.emoji || ch.emoji;
+      document.getElementById('callPeerTitle').textContent = ch.label;
+      document.getElementById('callAvatarEmoji').textContent = ch.emoji;
       document.getElementById('callStatusText').textContent = 'Connected • Family Line';
       document.getElementById('callTimer').textContent = '00:00';
       document.getElementById('incomingCallControls').classList.add('hidden');
@@ -1288,13 +1220,7 @@
     if (syncChannel) {
       syncChannel.onmessage = (event) => {
         const data = event.data;
-        if (data.type === 'NEW_MESSAGE') {
-          renderMessages();
-        } else if (data.type === 'PRESENCE_UPDATE') {
-          mergePresence(data.presence);
-          renderPresenceBar();
-          renderChannels();
-        } else if (data.type === 'INCOMING_CALL' && currentUser && data.from.id !== currentUser.id) {
+        if (data.type === 'INCOMING_CALL' && currentUser && data.from.id !== currentUser.id) {
           showIncomingCall(data);
         }
       };
@@ -1308,15 +1234,9 @@
       }
     }
 
-    if (currentUser) {
-      sendHeartbeat('online');
-    }
     renderPresenceBar();
     renderChannels();
     renderMessages();
-    checkPushBanner();
-    pollServerSync();
-    flushOutbox();
   </script>
 </body>
 </html>

@@ -1,40 +1,53 @@
 # Javier Family Connect
 
-A private family communication Progressive Web App (PWA), with Firebase Authentication, Firestore chat, family account administration, presence, and call interface.
+A private family communication Progressive Web App (PWA), with Firebase Authentication, Firestore chat, family account administration, presence, and a call interface.
 
 ## Main files
-- `index.html` — App interface, Firebase authentication, Admin Dashboard, and Firestore real-time chat.
-- `firebase-config.js` — Firebase web app configuration and designated admin email.
-- `firestore.rules` — Firestore access controls for users, family rooms, direct-message rooms, presence, and calls.
-- `sw.js` — PWA service worker, offline cache, and push notification handling.
-- `api/push.js` — Legacy Vercel endpoint still used for presence and call-event polling/push.
 
-## Firebase setup
-1. Enable **Authentication → Email/Password**.
-2. Create the Firestore database in the `asia-southeast1` location.
-3. Copy `firestore.rules` into **Firestore Database → Rules**, then click **Publish**.
-4. Sign up and verify the designated administrator email: `christianmjavier@gmail.com`.
-5. Sign in again. The initial admin profile should have `role: admin` and `status: active`.
+- `index.html` contains the app interface, Firebase authentication, Admin Dashboard, and real-time chat.
+- `firebase-config.js` contains the Firebase web app configuration and designated admin email.
+- `firestore.rules` contains the access controls for accounts, messages, presence, and calls.
+- `presence.js` manages the Firestore roster, device heartbeats, and online status.
+- `sw.js` provides the PWA cache and handles push notifications.
+- `api/push.js` is the legacy Vercel endpoint for push subscriptions, call events, and legacy messages.
+
+## Firebase setup and Phase 3 rollout
+
+1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
+2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v9`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
+5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
 ## Admin Dashboard
-The designated active administrator sees the **Admin** button in the app header. The dashboard lists registered accounts and allows the administrator to:
-- Review pending and active account counts.
-- Approve, suspend, or reactivate family accounts.
-- Assign the Parent, Son, Daughter, or Other Relative family role.
 
-The designated administrator account is protected from role/status changes in the Firestore rules.
+The designated active administrator sees **Admin** in the app header. They can review account counts, approve, suspend or reactivate family accounts, and assign the Parent, Son, Daughter, or Other Relative family role. The designated administrator's account is protected against role and status changes. Use the dashboard for these changes so the account and its presence directory entry update together.
 
 ## Firestore messaging
-- The Family Room and role-pair direct-message rooms use Firestore documents under `rooms/{roomId}/messages`.
-- Messages update in real time across signed-in devices through Firestore listeners.
-- Message access is checked by Firestore rules. Direct-message room access is limited to active accounts whose family role matches the room's two roles.
-- New chat messages are no longer sent to the legacy `/api/push` message endpoint.
-- Offline message attempts are queued locally and retried when connectivity returns.
 
-After updating `firestore.rules`, always publish the latest version from this repository in the Firebase Console. The current rules include the Firestore messaging permissions and role-pair room access.
+- The Family Room and role-pair chats use Firestore documents under `rooms/{roomId}/messages`. Messages update in real time on signed-in devices.
+- A role chat is shared by approved members whose role matches either side of the pair. For example, two approved Son accounts can both see the Parent–Son chat.
+- New messages are saved in Firestore. The app queues selected retryable failures locally and retries when connectivity returns. Older messages that exist only in legacy browser or API storage need a separate migration.
 
-## Deployment and cache
-The repository is connected to Vercel for deployment from `main`. The service-worker cache version is incremented when app assets change. If an installed PWA still shows an older version, close/reopen it or refresh the site after Vercel finishes deploying.
+## Firestore presence
 
-## Current migration boundary
-Firestore authentication, account administration, and chat messaging are integrated. Presence heartbeat and call-event signaling still use the legacy Vercel API. The call screen is not yet a complete WebRTC voice/video implementation. The legacy push endpoint must be authenticated before it is used for private family notifications. Historical messages held only in old localStorage/API storage are not automatically imported into Firestore.
+- `presenceMembers/{uid}` holds an active account's display name and family role. Emails and account administration fields remain in `users/{uid}`. Approval, suspension, and family-role edits update the directory atomically with the profile.
+- `presence/{uid}/devices/{deviceId}` stores `online` and a Firestore server timestamp in `lastSeen`. Each browser storage profile keeps a random device ID. The presence bar shows each UID once and considers it online if any of its devices has a heartbeat less than 90 seconds old.
+- A visible, signed-in app sends a heartbeat every 30 seconds and refreshes after returning to the foreground or reconnecting. Signing out attempts to mark that browser's device offline before ending the session. If connectivity is lost, the app is closed, or the sign-out write times out, the last heartbeat expires. Last seen records the newest confirmed device activity or sign-out.
+- Only verified active accounts can read presence. Only the account owner can write under their UID. Device documents stay in Firestore to retain last-seen data. Clearing browser storage creates a new device identity, and old devices age out of online status. Expiry is evaluated against the viewing device's clock.
+
+## Testing checklist
+
+- Sign in as the admin and confirm the directory includes existing approved members, including an offline Other Relative. Confirm pending accounts cannot access the app or presence.
+- Approve a member and confirm they appear in the directory. Suspend and reactivate them while their app is open. Confirm their access and directory entry track the dashboard status.
+- Sign in as two members with the same family role. Confirm they have separate presence entries and that the app marks only the signed-in account as **You**.
+- Sign in on two devices using one account. Sign out of the first and verify the account stays online. Sign out of the second and verify it goes offline and shows a last-seen time.
+- Disconnect or close one phone. On a connected phone, verify it goes offline 90 seconds after its last heartbeat. Reconnect or reopen it and verify it returns online.
+- From the three installed phones, open the Family Room, load existing history, and send a message from each. Open a role chat and verify the correct room and history load.
+- After deploying from `main`, reopen an older installed PWA and verify it loads the updated presence bar. Check the existing notification and call controls on the real devices.
+
+## Remaining limitations
+
+Firestore has no native disconnect hook, so closing or backgrounding the app can leave an account online until its heartbeat expires. Presence traffic includes one listener per listed member, and each visible device writes a heartbeat every 30 seconds. The service worker prefers fresh app files online and keeps a cached local shell for network failures. Firebase and Tailwind are loaded from external CDNs, so a cold offline launch still depends on the browser's cache for those assets.
+
+Private UID-based chats, authenticated server-side push, and remote WebRTC audio/video are future phases.

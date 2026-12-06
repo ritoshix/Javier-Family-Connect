@@ -1,16 +1,15 @@
 // Vercel Serverless Function: /api/push
 // Handles:
 //   GET  /api/push?action=vapid  -> returns VAPID public key
-//   GET  /api/push?action=sync   -> returns recent messages, activeCall, and family presence map
-//   POST /api/push               -> registers push subscription, updates heartbeat presence, or broadcasts message/call
+//   GET  /api/push?action=sync   -> returns recent messages and activeCall
+//   POST /api/push               -> registers push subscription or broadcasts message/call
 
 const webpush = require('web-push');
 
 const memoryStore = global.__JAVIER_STORE__ || {
   subscriptions: {},
   messages: [],
-  activeCall: null,
-  presence: {} // { roleOrId: { id, role, name, emoji, lastSeen, status } }
+  activeCall: null
 };
 global.__JAVIER_STORE__ = memoryStore;
 
@@ -66,30 +65,12 @@ module.exports = async (req, res) => {
     }
     const messages = await kvGet('javier:messages', memoryStore.messages);
     const activeCall = await kvGet('javier:activeCall', memoryStore.activeCall);
-    const presence = await kvGet('javier:presence', memoryStore.presence);
-    return res.status(200).json({ messages, activeCall, presence, serverTime: Date.now() });
+    return res.status(200).json({ messages, activeCall, serverTime: Date.now() });
   }
 
   if (req.method === 'POST') {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
     const { action } = body;
-
-    if (action === 'heartbeat') {
-      const { user, status } = body;
-      if (!user || !user.id) return res.status(400).json({ error: 'Missing user' });
-      const presence = await kvGet('javier:presence', memoryStore.presence);
-      presence[user.role] = {
-        id: user.id,
-        role: user.role,
-        name: user.name,
-        emoji: user.emoji,
-        status: status || 'online',
-        lastSeen: Date.now()
-      };
-      memoryStore.presence = presence;
-      await kvSet('javier:presence', presence);
-      return res.status(200).json({ ok: true, presence });
-    }
 
     if (action === 'subscribe') {
       const { user, subscription } = body;
@@ -113,21 +94,6 @@ module.exports = async (req, res) => {
       const trimmed = messages.slice(-200);
       memoryStore.messages = trimmed;
       await kvSet('javier:messages', trimmed);
-
-      // Update sender's presence automatically on message send
-      if (msg.senderRole && msg.senderId) {
-        const presence = await kvGet('javier:presence', memoryStore.presence);
-        presence[msg.senderRole] = {
-          id: msg.senderId,
-          role: msg.senderRole,
-          name: msg.senderName,
-          emoji: msg.senderEmoji,
-          status: 'online',
-          lastSeen: Date.now()
-        };
-        memoryStore.presence = presence;
-        await kvSet('javier:presence', presence);
-      }
 
       if (vapidPublic && vapidPrivate) {
         const subs = await kvGet('javier:subs', memoryStore.subscriptions);

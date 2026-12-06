@@ -1,44 +1,57 @@
-const CACHE_NAME = 'javier-connect-v8';
+const CACHE_NAME = 'javier-connect-v9';
 const ASSETS = [
   './',
   './index.html',
   './firebase-config.js',
+  './presence.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
 
+const ASSET_URLS = new Set(ASSETS.map(asset => new URL(asset, self.registration.scope).href));
+const INDEX_URL = new URL('./index.html', self.registration.scope).href;
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
-  );
-  self.skipWaiting();
+  event.waitUntil(caches.open(CACHE_NAME).then(async (cache) => {
+    await cache.addAll(ASSETS.map(asset => new Request(new URL(asset, self.registration.scope), {
+      cache: 'reload'
+    })));
+    await self.skipWaiting();
+  }));
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
-  );
-  self.clients.claim();
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(key => key.startsWith('javier-connect-') && key !== CACHE_NAME)
+      .map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/')) return;
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request).then((response) => {
-        if (response && response.status === 200 && response.type === 'basic') {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return response;
-      }).catch(() => caches.match('./index.html'));
-    })
-  );
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  const shellUrl = new URL(url);
+  shellUrl.search = '';
+  const navigation = request.mode === 'navigate' &&
+    (shellUrl.href === self.registration.scope || shellUrl.href === INDEX_URL);
+  if (!navigation && !ASSET_URLS.has(url.href)) return;
+
+  // Reload the shell and local modules from the network so installed clients receive updates.
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const cacheKey = navigation ? INDEX_URL : request;
+    try {
+      const response = await fetch(request, { cache: 'no-cache' });
+      if (response.ok) await cache.put(cacheKey, response.clone()).catch(() => {});
+      return response;
+    } catch {
+      return await cache.match(cacheKey) || Response.error();
+    }
+  })());
 });
 
 self.addEventListener('push', (event) => {
