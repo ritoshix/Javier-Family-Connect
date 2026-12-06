@@ -1,4 +1,4 @@
-const CACHE_NAME = 'javier-connect-v10';
+const CACHE_NAME = 'javier-connect-v11';
 const ASSETS = [
   './',
   './index.html',
@@ -72,6 +72,12 @@ self.addEventListener('push', (event) => {
   }
 
   const isCall = payload.type === 'call';
+  const target = new URL('./index.html', self.registration.scope);
+  target.searchParams.set(payload.roomNotification ? 'room' : 'channel', payload.channel || 'family');
+  if (isCall) {
+    target.searchParams.set('incomingCall', payload.callId || '1');
+    target.searchParams.set('video', payload.videoMode ? '1' : '0');
+  }
   const options = {
     body: payload.body,
     icon: './icons/icon-192.png',
@@ -81,7 +87,7 @@ self.addEventListener('push', (event) => {
     requireInteraction: isCall,
     vibrate: isCall ? [300, 150, 300, 150, 400] : [150, 80, 150],
     data: {
-      url: `./index.html?channel=${encodeURIComponent(payload.channel || 'family')}${isCall ? `&incomingCall=${encodeURIComponent(payload.callId || '1')}&video=${payload.videoMode ? '1' : '0'}` : ''}`
+      url: target.href
     },
     actions: isCall
       ? [

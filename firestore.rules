@@ -125,6 +125,23 @@ service cloud.firestore {
         && !existsAfter(rosterPath(userId));
     }
 
+    match /users/{userId}/chatPushDevices/{deviceId} {
+      // Subscription endpoints and encryption keys are write-only to clients.
+      allow create, update: if isActiveMember()
+        && request.auth.uid == userId
+        && deviceId.matches("^[0-9a-f]{64}$")
+        && request.resource.data.keys().hasOnly(["endpoint", "keys"])
+        && request.resource.data.endpoint is string
+        && request.resource.data.endpoint.size() <= 2048
+        && request.resource.data.endpoint.matches("^https://.+")
+        && request.resource.data.keys is map
+        && request.resource.data.keys.keys().hasOnly(["auth", "p256dh"])
+        && request.resource.data.keys.auth is string
+        && request.resource.data.keys.auth.matches("^[A-Za-z0-9_-]{22}$")
+        && request.resource.data.keys.p256dh is string
+        && request.resource.data.keys.p256dh.matches("^[A-Za-z0-9_-]{87}$");
+    }
+
     match /rooms/{roomId}/messages/{messageId} {
       allow read: if canAccessRoom(roomId);
 

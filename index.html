@@ -264,7 +264,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
     import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, updateProfile, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-    import { getFirestore, doc, getDoc, writeBatch, runTransaction, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, setDoc, writeBatch, runTransaction, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
     import { firebaseConfig, FAMILY_ADMIN_EMAIL } from "./firebase-config.js";
     import { createPresence, FAMILY_ROLES, familyRoleDetails, isActiveProfile, rosterFields } from "./presence.js";
     const firebaseApp = initializeApp(firebaseConfig);
@@ -367,6 +367,13 @@
       button.disabled = true;
       try {
         await presence.markOffline();
+        try {
+          const registration = swRegistration || await navigator.serviceWorker?.getRegistration();
+          const subscription = await registration?.pushManager.getSubscription();
+          await subscription?.unsubscribe();
+        } catch (error) {
+          console.warn('Could not turn off this device’s alerts:', error.name);
+        }
         await signOut(auth);
         authNotice.classList.add('hidden');
       } catch (error) {
@@ -421,6 +428,11 @@
         name: profile.displayName || firebaseUser.displayName || 'Family Member'
       };
       applyLockedUserUI(currentUser);
+      if (!previous && params.has('room')) {
+        const room = params.get('room');
+        const channel = CHANNELS.find(item => getChannelKey(item.id) === room);
+        if (channel) activeChannel = channel.id;
+      }
       if (activeChannel === role) activeChannel = 'family';
       if (!previous || previous.role !== role) {
         renderChannels();
@@ -694,7 +706,8 @@
     }
 
     async function registerPushSubscription() {
-      if (!currentUser || !('serviceWorker' in navigator)) return;
+      const user = currentUser;
+      if (!user || !('serviceWorker' in navigator)) return;
       try {
         const reg = swRegistration || await navigator.serviceWorker.ready;
         const vapidRes = await fetch('./api/push?action=vapid');
@@ -709,10 +722,18 @@
             applicationServerKey: urlBase64ToUint8Array(publicKey)
           });
         }
+        if (currentUser?.uid !== user.uid) return;
+        const { endpoint, keys } = sub.toJSON();
+        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
+        const deviceId = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+        if (currentUser?.uid !== user.uid) return;
+
+        setDoc(doc(db, 'users', user.uid, 'chatPushDevices', deviceId), { endpoint, keys })
+          .catch(error => console.warn('Chat alert registration:', error.code));
         await fetch('./api/push', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'subscribe', user: currentUser, subscription: sub })
+          body: JSON.stringify({ action: 'subscribe', user, subscription: sub })
         });
       } catch (e) {}
     }
@@ -966,7 +987,10 @@
     window.addEventListener('online', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-emerald-400 inline-block';
       presence.refresh();
-      if (currentUser) flushOutbox();
+      if (currentUser) {
+        checkPushBanner();
+        flushOutbox();
+      }
     });
 
     window.addEventListener('offline', () => {
