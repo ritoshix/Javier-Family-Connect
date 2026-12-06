@@ -1,7 +1,7 @@
 {
   "name": "Javier Family Connect",
   "short_name": "Javier Connect",
-  "description": "Private family messaging, voice, and video calling PWA with background push notifications.",
+  "description": "Private family messaging, voice, and video calling PWA with real-time online presence and background push notifications.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

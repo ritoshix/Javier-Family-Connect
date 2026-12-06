@@ -1,4 +1,4 @@
-const CACHE_NAME = 'javier-connect-v2';
+const CACHE_NAME = 'javier-connect-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -40,7 +40,6 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// BACKGROUND WEB PUSH LISTENER (Wakes device even when app tab is closed)
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Javier Family Connect',
@@ -81,7 +80,6 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(payload.title, options));
 });
 
-// NOTIFICATION TAP HANDLER (Focus existing window or launch standalone PWA)
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   if (event.action === 'dismiss') return;
@@ -102,7 +100,6 @@ self.addEventListener('notificationclick', (event) => {
   );
 });
 
-// BACKGROUND SYNC FOR QUEUED OFFLINE MESSAGES
 self.addEventListener('sync', (event) => {
   if (event.tag === 'javier-outbox-sync') {
     event.waitUntil(

@@ -91,7 +91,7 @@
         <div class="font-bold text-base leading-tight truncate">Javier Family Connect</div>
         <div class="text-[11px] text-indigo-200 flex items-center gap-1.5">
           <span id="connDot" class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
-          <span id="connStatusText">Family Line Ready</span>
+          <span id="onlineSummaryText">1 Online • Family Line</span>
         </div>
       </div>
     </div>
@@ -111,11 +111,17 @@
     </div>
   </header>
 
-  <!-- BACKGROUND PUSH BANNER (Dismissible once enabled) -->
+  <!-- BACKGROUND PUSH BANNER -->
   <div id="pushBanner" class="hidden bg-indigo-50 border-b border-indigo-100 px-4 py-2 flex items-center justify-between text-xs text-indigo-900 shrink-0">
     <span>Turn on <strong>Background Alerts</strong> to receive calls &amp; messages even when the app is closed.</span>
     <button id="bannerEnablePushBtn" class="ml-2 px-3 py-1 rounded-lg bg-indigo-600 text-white font-bold shrink-0">Turn On</button>
   </div>
+
+  <!-- WHO'S ONLINE PRESENCE BAR -->
+  <section aria-label="Family Online Status" class="bg-slate-900 text-white px-3.5 py-2.5 flex items-center gap-2.5 overflow-x-auto shrink-0 border-b border-slate-800">
+    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Family:</span>
+    <div id="presenceList" class="flex items-center gap-2"></div>
+  </section>
 
   <!-- CHANNEL TABS -->
   <nav class="bg-white border-b border-slate-200 px-3 py-2 flex gap-2 overflow-x-auto shrink-0" id="channelBar"></nav>
@@ -126,11 +132,12 @@
   <!-- QUICK ACTION BAR + MESSAGE INPUT -->
   <footer class="safe-bottom bg-white border-t border-slate-200 p-3 shrink-0 space-y-2">
     <div class="flex items-center justify-between px-1">
-      <div class="flex items-center gap-2">
-        <span id="activeChannelLabel" class="text-xs font-semibold text-slate-500">Family Room</span>
+      <div class="flex items-center gap-2 min-w-0">
+        <span id="activeChannelLabel" class="text-xs font-semibold text-slate-700 truncate">Family Room</span>
+        <span id="activeChannelPresence" class="text-[11px] text-emerald-600 font-medium truncate"></span>
         <span id="outboxBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Queued offline</span>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 shrink-0">
         <button id="startVoiceCallBtn"
           class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold transition">
           <span>📞</span><span>Voice Call</span>
@@ -260,6 +267,7 @@
     const LEGACY_KEY = 'family_connect_locked_user';
     const MSG_KEY = 'javier_family_connect_messages';
     const OUTBOX_KEY = 'javier_family_connect_outbox';
+    const PRESENCE_KEY = 'javier_family_connect_presence';
 
     function getLockedUser() {
       try {
@@ -318,6 +326,8 @@
         currentUser = identity;
         setupOverlay.remove();
         applyLockedUserUI(identity);
+        sendHeartbeat('online');
+        renderPresenceBar();
         renderChannels();
         renderMessages();
         checkPushBanner();
@@ -329,7 +339,7 @@
       document.getElementById('badgeName').textContent = user.name;
     }
 
-    // --- WEB PUSH SUBSCRIPTION (BACKGROUND ALERTS) ---
+    // --- WEB PUSH SUBSCRIPTION ---
     function urlBase64ToUint8Array(base64String) {
       const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
       const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -394,6 +404,162 @@
     document.getElementById('enablePushBtn').addEventListener('click', enableBackgroundAlerts);
     document.getElementById('bannerEnablePushBtn').addEventListener('click', enableBackgroundAlerts);
 
+    // --- FAMILY PRESENCE ("WHO'S ONLINE") ---
+    const FAMILY_ROLES = [
+      { role: 'parent', defaultName: 'Mom / Dad', emoji: '🛡️' },
+      { role: 'son', defaultName: 'Son', emoji: '🚀' },
+      { role: 'daughter', defaultName: 'Daughter', emoji: '🌸' }
+    ];
+    const ONLINE_THRESHOLD_MS = 25000; // Considered online if seen within last 25 seconds
+
+    function loadPresenceMap() {
+      try {
+        return JSON.parse(localStorage.getItem(PRESENCE_KEY)) || {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function savePresenceMap(map) {
+      localStorage.setItem(PRESENCE_KEY, JSON.stringify(map));
+    }
+
+    function mergePresence(incomingMap) {
+      if (!incomingMap || typeof incomingMap !== 'object') return;
+      const local = loadPresenceMap();
+      Object.entries(incomingMap).forEach(([role, info]) => {
+        if (!info) return;
+        if (!local[role] || (info.lastSeen && info.lastSeen >= (local[role].lastSeen || 0))) {
+          local[role] = info;
+        }
+      });
+      savePresenceMap(local);
+    }
+
+    function formatLastSeen(ts) {
+      if (!ts) return 'Not yet active';
+      const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (diffSec < 60) return 'Just now';
+      const mins = Math.floor(diffSec / 60);
+      if (mins < 60) return `${mins}m ago`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return `${hrs}h ago`;
+      return `${Math.floor(hrs / 24)}d ago`;
+    }
+
+    function isRoleOnline(role) {
+      if (currentUser && currentUser.role === role && document.visibilityState === 'visible') {
+        return true;
+      }
+      const map = loadPresenceMap();
+      const entry = map[role];
+      if (!entry || !entry.lastSeen) return false;
+      if (entry.status === 'away') return false;
+      return (Date.now() - entry.lastSeen) < ONLINE_THRESHOLD_MS;
+    }
+
+    function renderPresenceBar() {
+      const container = document.getElementById('presenceList');
+      const map = loadPresenceMap();
+      container.innerHTML = '';
+      let onlineCount = 0;
+
+      FAMILY_ROLES.forEach((member) => {
+        const isMe = currentUser && currentUser.role === member.role;
+        const entry = map[member.role] || {};
+        const displayName = isMe ? `${currentUser.name} (You)` : (entry.name || member.defaultName);
+        const emoji = isMe ? currentUser.emoji : (entry.emoji || member.emoji);
+        const online = isRoleOnline(member.role);
+        if (online) onlineCount++;
+
+        const statusLabel = online ? 'Online' : formatLastSeen(entry.lastSeen);
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `flex items-center gap-2 px-2.5 py-1 rounded-full border text-left transition shrink-0 ${
+          online
+            ? 'bg-emerald-950/70 border-emerald-500/40 text-white'
+            : 'bg-slate-800/80 border-slate-700 text-slate-300'
+        }`;
+        pill.innerHTML = `
+          <span class="relative flex h-2.5 w-2.5 shrink-0">
+            ${online ? '<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>' : ''}
+            <span class="relative inline-flex rounded-full h-2.5 w-2.5 ${online ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
+          </span>
+          <span class="text-xs">${emoji}</span>
+          <div class="leading-none">
+            <div class="text-[11px] font-bold truncate max-w-[95px]">${escapeHtml(displayName)}</div>
+            <div class="text-[9px] ${online ? 'text-emerald-300' : 'text-slate-400'} mt-0.5">${statusLabel}</div>
+          </div>
+        `;
+        if (!isMe) {
+          pill.title = `Open chat with ${displayName}`;
+          pill.addEventListener('click', () => {
+            activeChannel = member.role;
+            updateActiveChannelHeader();
+            renderChannels();
+            renderMessages();
+          });
+        }
+        container.appendChild(pill);
+      });
+
+      document.getElementById('onlineSummaryText').textContent = `${onlineCount} of 3 Online • Family Line`;
+      updateActiveChannelHeader();
+    }
+
+    function updateActiveChannelHeader() {
+      const ch = CHANNELS.find((c) => c.id === activeChannel) || CHANNELS[0];
+      const map = loadPresenceMap();
+      const entry = map[ch.id] || {};
+      const label = (ch.id !== 'family' && entry.name) ? entry.name : ch.label;
+      document.getElementById('activeChannelLabel').textContent = label;
+
+      const subEl = document.getElementById('activeChannelPresence');
+      if (ch.id === 'family') {
+        const count = FAMILY_ROLES.filter((m) => isRoleOnline(m.role)).length;
+        subEl.textContent = `• ${count} online now`;
+        subEl.className = 'text-[11px] text-emerald-600 font-semibold';
+      } else {
+        const online = isRoleOnline(ch.id);
+        subEl.textContent = online ? '• Online now' : `• ${formatLastSeen(entry.lastSeen)}`;
+        subEl.className = `text-[11px] font-semibold ${online ? 'text-emerald-600' : 'text-slate-400'}`;
+      }
+    }
+
+    async function sendHeartbeat(status = 'online') {
+      if (!currentUser) return;
+      const entry = {
+        id: currentUser.id,
+        role: currentUser.role,
+        name: currentUser.name,
+        emoji: currentUser.emoji,
+        status,
+        lastSeen: Date.now()
+      };
+      mergePresence({ [currentUser.role]: entry });
+      renderPresenceBar();
+      renderChannels();
+
+      if (syncChannel) {
+        syncChannel.postMessage({ type: 'PRESENCE_UPDATE', presence: { [currentUser.role]: entry } });
+      }
+      try {
+        const res = await fetch('./api/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'heartbeat', user: currentUser, status })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.presence) {
+            mergePresence(data.presence);
+            renderPresenceBar();
+            renderChannels();
+          }
+        }
+      } catch (e) {}
+    }
+
     // --- CHANNELS, REAL-TIME SYNC & OFFLINE OUTBOX ---
     const CHANNELS = [
       { id: 'family', label: 'Family Room', emoji: '🏠' },
@@ -415,7 +581,7 @@
             senderName: 'Javier Family Connect',
             senderEmoji: '🏠',
             senderRole: 'system',
-            text: 'Welcome to Javier Family Connect! Tap 🔔 Alerts to receive background calls and messages.',
+            text: 'Welcome to Javier Family Connect! You can see who is online at the top and start a voice or video call anytime.',
             ts: Date.now()
           }
         ];
@@ -436,18 +602,27 @@
 
     function renderChannels() {
       const bar = document.getElementById('channelBar');
+      const map = loadPresenceMap();
       bar.innerHTML = '';
       CHANNELS.forEach((ch) => {
         if (currentUser && ch.id === currentUser.role) return;
         const btn = document.createElement('button');
         const active = activeChannel === ch.id;
+        const entry = map[ch.id] || {};
+        const label = (ch.id !== 'family' && entry.name) ? entry.name : ch.label;
+        const online = ch.id !== 'family' && isRoleOnline(ch.id);
+
         btn.className = `px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shrink-0 transition ${
           active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
         }`;
-        btn.innerHTML = `<span>${ch.emoji}</span><span>${ch.label}</span>`;
+        btn.innerHTML = `
+          <span>${entry.emoji || ch.emoji}</span>
+          <span>${escapeHtml(label)}</span>
+          ${online ? `<span class="w-2 h-2 rounded-full ${active ? 'bg-emerald-300' : 'bg-emerald-500'} inline-block" title="Online"></span>` : ''}
+        `;
         btn.addEventListener('click', () => {
           activeChannel = ch.id;
-          document.getElementById('activeChannelLabel').textContent = ch.label;
+          updateActiveChannelHeader();
           renderChannels();
           renderMessages();
         });
@@ -490,7 +665,6 @@
       return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
-    // Queue message locally if offline & register Background Sync
     function queueOutbox(msg) {
       const q = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
       q.push(msg);
@@ -528,13 +702,13 @@
 
     window.addEventListener('online', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-emerald-400 inline-block';
-      document.getElementById('connStatusText').textContent = 'Family Line Ready';
+      sendHeartbeat('online');
       flushOutbox();
     });
 
     window.addEventListener('offline', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-amber-400 inline-block';
-      document.getElementById('connStatusText').textContent = 'Offline (Messages Queued)';
+      document.getElementById('onlineSummaryText').textContent = 'Offline • Messages Queued';
     });
 
     async function postMessage(text, isCallLog = false) {
@@ -575,13 +749,17 @@
       input.value = '';
     });
 
-    // Background polling sync when app is open/resumed
     async function pollServerSync() {
       if (!currentUser) return;
       try {
         const res = await fetch('./api/push?action=sync');
         if (!res.ok) return;
         const data = await res.json();
+        if (data.presence) {
+          mergePresence(data.presence);
+          renderPresenceBar();
+          renderChannels();
+        }
         if (Array.isArray(data.messages) && data.messages.length > 0) {
           const local = loadMessages();
           const map = new Map(local.map((m) => [m.id, m]));
@@ -607,14 +785,42 @@
       } catch (e) {}
     }
 
+    // Presence heartbeat & polling loops
     setInterval(() => {
-      if (document.visibilityState === 'visible') pollServerSync();
-    }, 3500);
-    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat('online');
+        pollServerSync();
+      } else {
+        renderPresenceBar();
+      }
+    }, 10000);
+
+    setInterval(() => {
       if (document.visibilityState === 'visible') {
         pollServerSync();
-        flushOutbox();
+        renderPresenceBar();
       }
+    }, 3500);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat('online');
+        pollServerSync();
+        flushOutbox();
+      } else {
+        sendHeartbeat('away');
+      }
+    });
+
+    window.addEventListener('beforeunload', () => {
+      if (!currentUser) return;
+      try {
+        navigator.sendBeacon('./api/push', JSON.stringify({
+          action: 'heartbeat',
+          user: currentUser,
+          status: 'away'
+        }));
+      } catch (e) {}
     });
 
     // --- VOICE & VIDEO CALLING WITH SCREEN WAKE LOCK ---
@@ -665,9 +871,12 @@
       callSeconds = 0;
 
       const ch = CHANNELS.find((c) => c.id === activeChannel) || CHANNELS[0];
+      const map = loadPresenceMap();
+      const peerName = (ch.id !== 'family' && map[ch.id]?.name) ? map[ch.id].name : ch.label;
+
       document.getElementById('callModeBadge').textContent = videoMode ? '📹 Video Call' : '📞 Voice Call';
-      document.getElementById('callPeerTitle').textContent = ch.label;
-      document.getElementById('callAvatarEmoji').textContent = ch.emoji;
+      document.getElementById('callPeerTitle').textContent = peerName;
+      document.getElementById('callAvatarEmoji').textContent = map[ch.id]?.emoji || ch.emoji;
       document.getElementById('callStatusText').textContent = 'Connected • Family Line';
       document.getElementById('callTimer').textContent = '00:00';
       document.getElementById('incomingCallControls').classList.add('hidden');
@@ -778,13 +987,16 @@
         const data = event.data;
         if (data.type === 'NEW_MESSAGE') {
           renderMessages();
+        } else if (data.type === 'PRESENCE_UPDATE') {
+          mergePresence(data.presence);
+          renderPresenceBar();
+          renderChannels();
         } else if (data.type === 'INCOMING_CALL' && currentUser && data.from.id !== currentUser.id) {
           showIncomingCall(data);
         }
       };
     }
 
-    // Handle deep links from background Push Notifications
     const params = new URLSearchParams(location.search);
     if (params.get('channel')) {
       const targetCh = params.get('channel');
@@ -793,6 +1005,10 @@
       }
     }
 
+    if (currentUser) {
+      sendHeartbeat('online');
+    }
+    renderPresenceBar();
     renderChannels();
     renderMessages();
     checkPushBanner();
