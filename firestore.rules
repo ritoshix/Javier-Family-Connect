@@ -1,0 +1,146 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasProfile() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function profile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return hasProfile()
+        && profile().role == "admin"
+        && request.auth.token.email == "christianmjavier@gmail.com";
+    }
+
+    function isActiveMember() {
+      return hasProfile()
+        && profile().status == "active"
+        && profile().role in ["admin", "member"];
+    }
+
+    function canAccessRoom(roomId) {
+      return isActiveMember()
+        && (
+          roomId == "family"
+          || isAdmin()
+          || profile().familyRole == roomId
+        );
+    }
+
+    match /users/{userId} {
+      // The initial administrator can bootstrap their own profile only after
+      // verifying the matching email address. Other accounts start pending.
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.keys().hasOnly([
+          "uid", "email", "displayName", "role", "status",
+          "familyRole", "createdAt"
+        ])
+        && request.resource.data.uid == userId
+        && request.resource.data.displayName is string
+        && (
+          (
+            request.auth.token.email == "christianmjavier@gmail.com"
+            && request.resource.data.role == "admin"
+            && request.resource.data.status == "active"
+          )
+          ||
+          (
+            request.auth.token.email != "christianmjavier@gmail.com"
+            && request.resource.data.role == "member"
+            && request.resource.data.status == "pending"
+          )
+        );
+
+      allow get: if isAdmin()
+        || (signedIn() && request.auth.uid == userId);
+      allow list: if isAdmin();
+
+      // Members may update only their display name. Admin can manage member
+      // status/role, but cannot remove or demote the designated first admin.
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && request.auth.uid == userId
+          && resource.data.status == "active"
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["displayName"])
+          && request.resource.data.displayName is string
+        );
+
+      allow delete: if isAdmin()
+        && userId != request.auth.uid;
+    }
+
+    match /rooms/{roomId}/messages/{messageId} {
+      allow read: if canAccessRoom(roomId);
+
+      allow create: if canAccessRoom(roomId)
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 5000
+        && request.resource.data.keys().hasOnly([
+          "senderId", "senderName", "text", "createdAt", "type"
+        ]);
+
+      allow update: if canAccessRoom(roomId)
+        && (
+          isAdmin()
+          || resource.data.senderId == request.auth.uid
+        )
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["text"]);
+
+      allow delete: if canAccessRoom(roomId)
+        && (isAdmin() || resource.data.senderId == request.auth.uid);
+    }
+
+    match /presence/{userId} {
+      allow read: if isActiveMember();
+      allow create, update: if isActiveMember()
+        && request.auth.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          "uid", "displayName", "familyRole", "online", "lastSeen"
+        ]);
+      allow delete: if isAdmin()
+        || (signedIn() && request.auth.uid == userId);
+    }
+
+    match /calls/{callId} {
+      allow read: if isActiveMember()
+        && request.auth.uid in resource.data.participantIds;
+
+      allow create: if isActiveMember()
+        && request.resource.data.callerId == request.auth.uid
+        && request.resource.data.participantIds is list
+        && request.auth.uid in request.resource.data.participantIds
+        && request.resource.data.participantIds.size() >= 2
+        && request.resource.data.participantIds.size() <= 20;
+
+      allow update: if isActiveMember()
+        && request.auth.uid in resource.data.participantIds
+        && request.resource.data.participantIds == resource.data.participantIds;
+
+      allow delete: if isAdmin()
+        || (isActiveMember() && resource.data.callerId == request.auth.uid);
+    }
+
+    // All other collections remain inaccessible until explicitly designed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
