@@ -198,7 +198,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="20">1.0.2</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="21">1.0.3</span>
     </p>
   </footer>
 
@@ -863,10 +863,10 @@
           subscription ||= await registration.pushManager.subscribe(subscribeOptions(publicKey));
           if (currentUser?.uid !== user.uid) return;
 
-          const { endpoint, keys } = subscription.toJSON();
-          const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
-          const deviceId = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
-          if (currentUser?.uid !== user.uid) return;
+          const firebaseUser = auth.currentUser;
+          if (firebaseUser?.uid !== user.uid) return;
+          const token = await firebaseUser.getIdToken();
+          if (currentUser?.uid !== user.uid || auth.currentUser?.uid !== user.uid) return;
 
           // Call alerts still use the original subscription endpoint.
           fetch('./api/push', {
@@ -875,10 +875,16 @@
             body: JSON.stringify({ action: 'subscribe', user, subscription })
           }).catch(() => {});
 
-          await runTransaction(db, async transaction => {
-            if (currentUser?.uid !== user.uid) return;
-            transaction.set(doc(db, 'users', user.uid, 'chatPushDevices', deviceId), { endpoint, keys });
+          const result = await fetch('./api/chat-alert', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ action: 'register', subscription: subscription.toJSON() })
           });
+          if (!result.ok) {
+            const error = new Error('chat-alert-registration-failed');
+            error.code = result.status;
+            throw error;
+          }
           if (currentUser?.uid !== user.uid) return;
           setAlertsState('on');
           document.getElementById('pushBanner').classList.add('hidden');
@@ -886,7 +892,8 @@
           if (currentUser?.uid !== user.uid) return;
           const message = Notification.permission === 'denied'
             ? 'Allow notifications for this app in your device or browser settings.'
-            : error.code === 'permission-denied' ? 'This device could not register for chat alerts. Chat alert permissions were denied.'
+            : error.code === 403 ? 'This account could not register for chat alerts. Check that it is verified and approved.'
+            : error.code === 400 ? 'This browser’s notification subscription could not be registered.'
             : 'This device could not register for chat alerts. Check your connection and tap Alerts to retry.';
           setAlertsState('off', message);
           console.warn('Chat alert registration failed:', error.code || error.name);

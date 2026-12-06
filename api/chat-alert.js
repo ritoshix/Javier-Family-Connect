@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const { cert, getApps, initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
@@ -50,6 +51,25 @@ function activeAccount(profile) {
   return profile?.status === 'active' && ['member', 'admin'].includes(profile.role);
 }
 
+function parseSubscription(subscription) {
+  const { endpoint, keys } = subscription || {};
+  if (typeof endpoint !== 'string' || endpoint.length > 2048 || !supportedEndpoint(endpoint) ||
+      typeof keys?.auth !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(keys.auth) ||
+      typeof keys?.p256dh !== 'string' || !/^[A-Za-z0-9_-]{87}$/.test(keys.p256dh)) return null;
+  return { endpoint, keys: { auth: keys.auth, p256dh: keys.p256dh } };
+}
+
+async function registerDevice(db, uid, subscription) {
+  const ref = db.collection('users').doc(uid);
+  const deviceId = createHash('sha256').update(subscription.endpoint).digest('hex');
+  return db.runTransaction(async transaction => {
+    const account = await transaction.get(ref);
+    if (!activeAccount(account.data())) return false;
+    transaction.set(ref.collection('chatPushDevices').doc(deviceId), subscription);
+    return true;
+  });
+}
+
 async function notifyDevice(device, payload, vapidDetails) {
   const { endpoint, keys } = device.data();
   if (!supportedEndpoint(endpoint)) {
@@ -86,11 +106,13 @@ module.exports = async (req, res) => {
   } catch {
     return res.status(400).end();
   }
-  const { roomId, messageId } = body || {};
+  const { action, roomId, messageId, subscription } = body || {};
   const pair = typeof roomId === 'string' && privateRoomPattern.exec(roomId);
   const participants = pair && pair[1] !== pair[2] ? pair.slice(1) : null;
-  if ((roomId !== 'family' && !participants) ||
-      typeof messageId !== 'string' || !/^[A-Za-z0-9]{20}$/.test(messageId)) {
+  const registering = action === 'register';
+  const device = registering ? parseSubscription(subscription) : null;
+  if (registering ? !device : ((roomId !== 'family' && !participants) ||
+      typeof messageId !== 'string' || !/^[A-Za-z0-9]{20}$/.test(messageId))) {
     return res.status(400).end();
   }
 
@@ -124,12 +146,17 @@ module.exports = async (req, res) => {
   } catch {
     return res.status(401).end();
   }
-  if (identity.email_verified !== true || (participants && !participants.includes(identity.uid))) {
+  if (identity.email_verified !== true || (!registering && participants && !participants.includes(identity.uid))) {
     return res.status(403).end();
   }
 
   try {
     const db = getFirestore(app);
+    if (registering) {
+      const saved = await registerDevice(db, identity.uid, device);
+      if (saved) console.info('Chat push device registered');
+      return res.status(saved ? 204 : 403).end();
+    }
     const messageRef = db.collection('rooms').doc(roomId).collection('messages').doc(messageId);
     const [profile, message] = await Promise.all([
       db.collection('users').doc(identity.uid).get(),
@@ -151,7 +178,7 @@ module.exports = async (req, res) => {
     const subscriptions = await Promise.all(eligible.map(member => member.ref.collection('chatPushDevices').get()));
     const devices = subscriptions.flatMap(snapshot => snapshot.docs);
     if (!devices.length) {
-      console.info('Chat push skipped: no registered recipient devices');
+      console.info('Chat push skipped: no registered recipient devices', { eligibleAccounts: eligible.length });
       return res.status(204).end();
     }
 
