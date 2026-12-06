@@ -1,6 +1,6 @@
-const APP_BUILD = 27;
-const APP_RELEASE = '1.2.1';
-const APP_NOTES = ["Family Room calls now support up to four people.", "Use the active-call banner to join or rejoin.", "New in-app sounds distinguish messages and calls."];
+const APP_BUILD = 29;
+const APP_RELEASE = '1.2.2';
+const APP_NOTES = ["Video calls now use portrait camera tiles when your phone is upright and landscape tiles when it is sideways."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

@@ -21,6 +21,10 @@
     @media (max-width: 420px) {
       #lockedUserBadge { display: none; }
     }
+    .call-video { aspect-ratio: 16 / 9; object-fit: contain; }
+    @media (orientation: portrait) {
+      .call-video { aspect-ratio: 9 / 16; }
+    }
     @keyframes pulseRing {
       0% { transform: scale(0.95); opacity: 0.85; }
       70% { transform: scale(1.25); opacity: 0; }
@@ -203,7 +207,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="28">1.2.1</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="29">1.2.2</span>
     </p>
   </footer>
 
@@ -221,7 +225,7 @@
     <div class="relative min-h-0 flex-1 overflow-auto rounded-3xl bg-slate-900 p-3">
       <div id="remoteCallGrid" class="grid grid-cols-2 gap-2"></div>
       <video id="localVideo" autoplay muted playsinline aria-label="Your camera"
-        class="hidden mt-3 ml-auto aspect-video w-28 rounded-xl bg-black object-cover"></video>
+        class="call-video hidden mt-3 ml-auto w-28 rounded-xl bg-black"></video>
     </div>
 
     <!-- Incoming Answer/Decline vs Active Controls -->
@@ -280,7 +284,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Voice Call and Video Call now have separate, full-width controls on small screens.", "The app explains when an active voice call or camera permissions prevent starting a video call."];
+      const releaseNotes = ["Video calls now use portrait camera tiles when your phone is upright and landscape tiles when it is sideways."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');

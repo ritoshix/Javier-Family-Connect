@@ -120,7 +120,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     const player = document.createElement(call.videoMode ? 'video' : 'audio');
     player.autoplay = true;
     player.playsInline = true;
-    if (call.videoMode) player.className = 'aspect-video w-full bg-black object-cover';
+    if (call.videoMode) player.className = 'call-video w-full bg-black';
     const name = document.createElement('div');
     name.className = 'truncate px-2 py-2 text-sm font-semibold';
     name.textContent = `${link.member.emoji} ${link.member.name}`;
