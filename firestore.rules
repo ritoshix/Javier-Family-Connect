@@ -163,6 +163,31 @@ service cloud.firestore {
         && request.resource.data.keys.p256dh.matches("^[A-Za-z0-9_-]{87}$");
     }
 
+    function canUseReadReceipts(roomId) {
+      return (roomId == "family" || isPrivateRoom(roomId)) && canAccessRoom(roomId);
+    }
+
+    function validReadReceipt(roomId, receipt) {
+      return receipt.keys().hasOnly(["messageId", "messageAt"])
+        && receipt.messageId is string
+        && receipt.messageId.matches("^[A-Za-z0-9]{20}$")
+        && receipt.messageAt is timestamp
+        && receipt.messageAt == get(/databases/$(database)/documents/rooms/$(roomId)/messages/$(receipt.messageId)).data.createdAt;
+    }
+
+    match /rooms/{roomId}/readReceipts/{readerId} {
+      allow read: if canUseReadReceipts(roomId);
+      allow create: if canUseReadReceipts(roomId)
+        && request.auth.uid == readerId
+        && validReadReceipt(roomId, request.resource.data);
+      allow update: if canUseReadReceipts(roomId)
+        && request.auth.uid == readerId
+        && validReadReceipt(roomId, request.resource.data)
+        && (request.resource.data.messageAt > resource.data.messageAt
+          || (request.resource.data.messageAt == resource.data.messageAt
+            && request.resource.data.messageId > resource.data.messageId));
+    }
+
     match /rooms/{roomId}/messages/{messageId} {
       allow read: if canAccessRoom(roomId);
 

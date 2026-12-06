@@ -15,7 +15,7 @@ A private family communication Progressive Web App (PWA), with Firebase Authenti
 
 1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
 2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
-3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v13`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v14`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
 4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
 5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
@@ -30,9 +30,13 @@ The designated active administrator sees **Admin** in the app header. They can r
 - Chats open on the latest 50 messages. Use **Load earlier messages** to browse older history. Messages are written to Firestore. Selected retryable failures are queued locally. Unsent drafts addressed to legacy role rooms stay in the local outbox and are never sent to an inferred recipient.
 - Voice and video controls remain available in the Family Room. The legacy calling endpoint has no participant-scoped signaling for private chats.
 
-### Private-chat rollout
+### Read receipts
 
-Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v13`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
+Private messages display **Seen** once the other participant reaches the message. Family Room senders can open **Seen by** to see the list of family members who reached it. The app records each account's latest visible message when the chat is in the foreground. Earlier messages count as seen once that position advances. Notifications do not mark messages as seen. The archived role chats have no read receipts.
+
+### Private-chat and read-receipt rollout
+
+Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v14`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
 
 ## Firestore presence
 

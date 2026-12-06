@@ -400,6 +400,7 @@
       callPollTimer = null;
       unsubscribeRoomMessages?.();
       unsubscribeRoomMessages = null;
+      roomHistory?.unsubscribeReceipts?.();
       roomHistory = null;
       olderMessagesBtn.classList.add('hidden');
       activeFirestoreMessages = [];
@@ -647,9 +648,14 @@
     }
 
     document.getElementById('adminDashboardBtn').addEventListener('click', openAdminDashboard);
-    document.getElementById('closeAdminDashboardBtn').addEventListener('click', () => adminDashboardModal.classList.add('hidden'));
+    function closeAdminDashboard() {
+      adminDashboardModal.classList.add('hidden');
+      scheduleReadReceipt();
+    }
+
+    document.getElementById('closeAdminDashboardBtn').addEventListener('click', closeAdminDashboard);
     document.getElementById('refreshAdminDashboardBtn').addEventListener('click', loadAdminDashboard);
-    adminDashboardModal.addEventListener('click', (event) => { if (event.target === adminDashboardModal) adminDashboardModal.classList.add('hidden'); });
+    adminDashboardModal.addEventListener('click', (event) => { if (event.target === adminDashboardModal) closeAdminDashboard(); });
 
     async function loadPendingFamilyMembers() {
       const generation = authGeneration;
@@ -779,6 +785,7 @@
     let presenceStatus = 'idle';
     const presence = createPresence(db, (members, status) => {
       familyPresence = members;
+      renderReadReceipts();
       presenceStatus = status;
       renderPresenceBar();
     });
@@ -869,6 +876,7 @@
     let roomHistory = null;
     const MESSAGE_PAGE_SIZE = 50;
     const olderMessagesBtn = document.getElementById('olderMessagesBtn');
+    const messageList = document.getElementById('messageList');
     let lastHandledCallId = null;
     const syncChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('javier_connect_sync') : null;
 
@@ -921,6 +929,7 @@
     function subscribeToActiveRoom() {
       unsubscribeRoomMessages?.();
       unsubscribeRoomMessages = null;
+      roomHistory?.unsubscribeReceipts?.();
       roomHistory = null;
       olderMessagesBtn.classList.add('hidden');
       olderMessagesBtn.disabled = false;
@@ -934,6 +943,7 @@
         hasOlder: false
       };
       roomHistory = history;
+      if (roomKey === 'family' || privatePeerId(roomKey)) watchReadReceipts(history);
       watchRoomHistory(history);
     }
 
@@ -957,16 +967,19 @@
             senderRole: data.senderRole || 'relative',
             text: data.text || '',
             isCallLog: !!data.isCallLog,
+            messageAt: item.metadata.hasPendingWrites ? null : data.createdAt,
             ts: data.createdAt?.toMillis?.() || data.ts || Date.now()
           };
         });
-        renderMessages(preserveScroll || !!boundary);
+        const scrolledUp = messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight > 24;
+        renderMessages(preserveScroll || scrolledUp);
         preserveScroll = false;
       }, error => {
         if (roomHistory !== history) return;
         console.error('Firestore room listener:', error);
         olderMessagesBtn.classList.add('hidden');
         const list = document.getElementById('messageList');
+        activeFirestoreMessages = [];
         list.innerHTML = '<div class="text-center text-xs text-rose-500 mt-10">Unable to load this chat. Check your connection or room permissions.</div>';
       });
     }
@@ -989,6 +1002,107 @@
         if (roomHistory === history) olderMessagesBtn.disabled = false;
       }
     });
+
+    function compareReadPositions(first, second) {
+      if (!second?.messageAt) return 1;
+      const timeOrder = first.messageAt.seconds - second.messageAt.seconds ||
+        first.messageAt.nanoseconds - second.messageAt.nanoseconds;
+      if (timeOrder || first.messageId === second.messageId) return timeOrder;
+      return first.messageId > second.messageId ? 1 : -1;
+    }
+
+    function watchReadReceipts(history) {
+      history.receipts = new Map();
+      history.unsubscribeReceipts = onSnapshot(
+        collection(db, 'rooms', history.roomKey, 'readReceipts'),
+        snapshot => {
+          if (roomHistory !== history) return;
+          history.receipts = new Map(snapshot.docs.map(item => [item.id, item.data()]));
+          renderReadReceipts();
+          scheduleReadReceipt();
+        },
+        error => {
+          if (roomHistory !== history) return;
+          history.receipts = null;
+          renderReadReceipts();
+          console.warn('Read receipts unavailable:', error.code);
+        }
+      );
+    }
+
+    function renderReadReceipts() {
+      const receipts = roomHistory?.receipts;
+      const positions = new Map(activeFirestoreMessages.map(msg => [msg.id, msg.messageAt]));
+      for (const node of messageList.querySelectorAll('[data-receipt]')) {
+        const messageAt = positions.get(node.dataset.receipt);
+        const position = messageAt && { messageAt, messageId: node.dataset.receipt };
+        const names = position && receipts ? [...receipts]
+          .filter(([uid, seen]) => uid !== currentUser?.uid && compareReadPositions(position, seen) <= 0)
+          .map(([uid]) => familyPresence.find(member => member.uid === uid)?.displayName || 'Family member')
+          .sort() : [];
+        node.classList.toggle('hidden', !names.length);
+        const label = node.querySelector('summary');
+        const list = node.querySelector('span');
+        if (label) label.textContent = `Seen by ${names.length}`;
+        if (list) list.textContent = names.join(', ');
+      }
+    }
+
+    let readReceiptFrame = 0;
+    function scheduleReadReceipt() {
+      if (readReceiptFrame || !roomHistory?.receipts) return;
+      readReceiptFrame = requestAnimationFrame(() => {
+        readReceiptFrame = 0;
+        writeVisibleReadReceipt();
+      });
+    }
+
+    async function writeVisibleReadReceipt() {
+      const history = roomHistory;
+      const uid = currentUser?.uid;
+      if (!history?.receipts || !uid || history.writingReceipt ||
+          document.visibilityState !== 'visible' || !navigator.onLine) return;
+      const viewport = messageList.getBoundingClientRect();
+      const rows = messageList.children;
+      let position;
+      for (let index = activeFirestoreMessages.length - 1; index >= 0; index--) {
+        const msg = activeFirestoreMessages[index];
+        if (!msg.messageAt || !rows[index]) continue;
+        const row = rows[index];
+        const bounds = row.getBoundingClientRect();
+        const top = Math.max(bounds.top, viewport.top, 0);
+        const bottom = Math.min(bounds.bottom, viewport.bottom, window.innerHeight);
+        if (bottom <= top) continue;
+        const point = document.elementFromPoint((bounds.left + bounds.right) / 2, (top + bottom) / 2);
+        if (!row.contains(point)) continue;
+        position = { messageId: msg.id, messageAt: msg.messageAt };
+        break;
+      }
+      if (!position || compareReadPositions(position, history.receipts.get(uid)) <= 0 ||
+          (history.lastWritten && compareReadPositions(position, history.lastWritten) <= 0)) return;
+
+      history.writingReceipt = true;
+      try {
+        const ref = doc(db, 'rooms', history.roomKey, 'readReceipts', uid);
+        const completed = await runTransaction(db, async transaction => {
+          const saved = await transaction.get(ref);
+          if (roomHistory !== history || currentUser?.uid !== uid || document.visibilityState !== 'visible') return false;
+          if (compareReadPositions(position, saved.data()) > 0) transaction.set(ref, position);
+          return true;
+        });
+        if (completed) {
+          history.lastWritten = position;
+          scheduleReadReceipt();
+        }
+      } catch (error) {
+        console.warn('Read receipt could not be saved:', error.code);
+      } finally {
+        history.writingReceipt = false;
+      }
+    }
+
+    messageList.addEventListener('scroll', scheduleReadReceipt, { passive: true });
+    window.addEventListener('resize', scheduleReadReceipt);
 
     function renderMessages(preserveScroll = false) {
       const list = document.getElementById('messageList');
@@ -1016,9 +1130,22 @@
               : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
           }">${escapeHtml(m.text)}</div>
         `;
+        if (isMine && !m.isCallLog && roomHistory?.receipts) {
+          const receipt = document.createElement(roomHistory.roomKey === 'family' ? 'details' : 'div');
+          receipt.className = 'hidden max-w-[80%] px-1 pt-0.5 text-[11px] text-slate-500';
+          receipt.dataset.receipt = m.id;
+          if (roomHistory.roomKey === 'family') {
+            receipt.innerHTML = '<summary class="cursor-pointer text-right">Seen by</summary><span></span>';
+          } else {
+            receipt.textContent = 'Seen';
+          }
+          row.appendChild(receipt);
+        }
         list.appendChild(row);
       });
+      renderReadReceipts();
       list.scrollTop = preserveScroll ? list.scrollHeight - oldOffset : list.scrollHeight;
+      scheduleReadReceipt();
     }
 
     function escapeHtml(str) {
@@ -1119,6 +1246,7 @@
 
     window.addEventListener('online', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-emerald-400 inline-block';
+      scheduleReadReceipt();
       presence.refresh();
       if (currentUser) {
         checkPushBanner();
@@ -1212,6 +1340,7 @@
     document.addEventListener('visibilitychange', () => {
       presence.refresh();
       if (currentUser && document.visibilityState === 'visible') {
+        scheduleReadReceipt();
         pollServerSync();
         flushOutbox();
         flushChatAlerts();
@@ -1331,6 +1460,7 @@
       localVideo.srcObject = null;
       localVideo.classList.add('hidden');
       callOverlay.classList.add('hidden');
+      scheduleReadReceipt();
 
       fetch('./api/push', {
         method: 'POST',
