@@ -253,6 +253,11 @@ service cloud.firestore {
         && request.resource.data.lastSeen == request.time;
     }
 
+    // Call signals are created and ended by the authenticated Vercel endpoint.
+    match /callSignals/family {
+      allow get: if isActiveMember();
+    }
+
     match /calls/{callId} {
       allow read: if isActiveMember()
         && request.auth.uid in resource.data.participantIds;

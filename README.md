@@ -9,13 +9,13 @@ A private family communication Progressive Web App (PWA), with Firebase Authenti
 - `firestore.rules` contains the access controls for accounts, messages, presence, and calls.
 - `presence.js` manages the Firestore roster, device heartbeats, and online status.
 - `sw.js` provides the PWA cache and handles push notifications.
-- `api/push.js` is the legacy Vercel endpoint for push subscriptions, call events, and legacy messages.
+- `api/push.js` is the Vercel endpoint for authenticated Family Room call signals and the public push key.
 
 ## Firebase setup and Phase 3 rollout
 
 1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
 2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
-3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v23`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v24`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
 4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
 5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
@@ -28,7 +28,7 @@ The designated active administrator sees **Admin** in the app header. They can r
 - Tap a name in the family presence bar to open a private chat. New private rooms are keyed by the two Firebase UIDs. Firestore requires a verified, approved participant to read them. The other participant must also be approved before a new message can be sent.
 - The Family Room still supports group messages. The Parent History tab remains read-only. The Son and Daughter History tabs are hidden, and their old messages stay in Firestore under the original permissions.
 - Chats open on the latest 50 messages. Use **Load earlier messages** to browse older history. Messages are written to Firestore. Selected retryable failures are queued locally. Unsent drafts addressed to legacy role rooms stay in the local outbox and are never sent to an inferred recipient.
-- Voice and video controls remain available in the Family Room. The legacy calling endpoint has no participant-scoped signaling for private chats.
+- Voice and video controls remain available in the Family Room. Call signaling is limited to approved Family Room accounts.
 
 ### Read receipts
 
@@ -36,7 +36,7 @@ Private messages display **Seen** once the other participant reaches the message
 
 ### Private-chat and read-receipt rollout
 
-Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v23`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
+Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v24`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
 
 ## Firestore presence
 
@@ -64,7 +64,7 @@ Private UID-based chats, authenticated server-side push, and remote WebRTC audio
 
 ## Background chat alerts on Firebase Spark and Vercel
 
-After Firestore confirms a message was saved, the sender's app asks Vercel to send a background alert. The Vercel endpoint verifies the Firebase ID token, current account status, room access, and ownership of that message. Private chat alerts go only to the other approved participant if they enabled Alerts. Chat notifications include a short message preview. The phone’s notification preview settings control whether it appears on the lock screen. Existing call alerts continue through the original endpoint.
+After Firestore confirms a message was saved, the sender's app asks Vercel to send a background alert. The Vercel endpoint verifies the Firebase ID token, current account status, room access, and ownership of that message. Private chat alerts go only to the other approved participant if they enabled Alerts. Chat notifications include a short message preview. The phone’s notification preview settings control whether it appears on the lock screen. Family Room calls use the same verified, per-device subscriptions as chat alerts.
 
 1. In Firebase Console, publish this revision's complete `firestore.rules` for the existing default Firestore database. The account's device registration uses these rules. This deployment requires no Cloud Functions or Firebase Blaze plan.
 2. In the Google Cloud Console for the same Firebase project, create a dedicated service account for chat alerts. Grant it **Cloud Datastore User** on the project and create a JSON key for the account. In **Vercel → Project → Settings → Environment Variables**, add the entire JSON file contents as the sensitive Production variable `FIREBASE_SERVICE_ACCOUNT_JSON`. Keep the key out of source control and chat.
@@ -76,3 +76,10 @@ The sender's app retries its request on reopening or reconnecting for up to five
 ## App updates
 
 The footer shows the version currently loaded. The app shows a short notice when it detects a newer version and remembers the version once the notice is closed. A first visit sets a baseline. An existing family device without a stored version still receives an update notice. App releases start at `v1.0.0`. Use `v1.0.1`, `v1.0.2`, and later patch versions for small updates. Use `v1.1.0` for a larger feature release during the same major version and reserve `v2.0.0` for a major change. For each release, update the label and build in `index.html` and `sw.js` together. The internal build increases by one so existing devices still recognize newer releases.
+
+
+## Family Room call alerts
+
+The Vercel call endpoint verifies the caller’s Firebase login and current approval. It creates a short-lived Firestore signal, derives the caller’s name from their account, and sends push alerts to other approved family accounts. Only the original caller may end that signal for everyone. Declining dismisses the call on the receiving device.
+
+Publish the updated rules for the default Firestore database before deploying this revision. Reopen every device so it uses the authenticated endpoint. This release supports call alerts and local media previews. Remote audio and video still require the WebRTC phase.

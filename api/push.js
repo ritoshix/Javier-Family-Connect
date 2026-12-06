@@ -1,159 +1,112 @@
-// Vercel Serverless Function: /api/push
-// Handles:
-//   GET  /api/push?action=vapid  -> returns VAPID public key
-//   GET  /api/push?action=sync   -> returns recent messages and activeCall
-//   POST /api/push               -> registers push subscription or broadcasts message/call
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
+const { adminApp, activeAccount, describeConfigError } = require('../server/firebase');
+const { getVapidDetails, notifyDevice } = require('../server/web-push');
 
-const webpush = require('web-push');
-
-const memoryStore = global.__JAVIER_STORE__ || {
-  subscriptions: {},
-  messages: [],
-  activeCall: null
-};
-global.__JAVIER_STORE__ = memoryStore;
-
-async function kvGet(key, fallback) {
-  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-  if (!url || !token) return fallback;
-  try {
-    const res = await fetch(`${url}/get/${encodeURIComponent(key)}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    const data = await res.json();
-    return data.result ? JSON.parse(data.result) : fallback;
-  } catch (e) {
-    return fallback;
-  }
-}
-
-async function kvSet(key, value) {
-  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-  if (!url || !token) return;
-  try {
-    await fetch(`${url}/set/${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(JSON.stringify(value))
-    });
-  } catch (e) {}
-}
+const ringMs = 45_000;
+const roles = { parent: '🛡️', son: '🚀', daughter: '🌸', relative: '👤' };
 
 module.exports = async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(200).end();
-
-  const vapidPublic = process.env.VAPID_PUBLIC_KEY || '';
-  const vapidPrivate = process.env.VAPID_PRIVATE_KEY || '';
-  const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:family@javierconnect.app';
-
-  if (vapidPublic && vapidPrivate) {
-    webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate);
+  res.setHeader('Cache-Control', 'no-store');
+  const vapidDetails = getVapidDetails();
+  if (req.method === 'GET' && req.query?.action === 'vapid') {
+    return res.status(200).json({ publicKey: vapidDetails.publicKey || '' });
   }
-
-  if (req.method === 'GET') {
-    const action = req.query.action || 'sync';
-    if (action === 'vapid') {
-      return res.status(200).json({ publicKey: vapidPublic });
-    }
-    const messages = await kvGet('javier:messages', memoryStore.messages);
-    const activeCall = await kvGet('javier:activeCall', memoryStore.activeCall);
-    return res.status(200).json({ messages, activeCall, serverTime: Date.now() });
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST');
+    return res.status(405).end();
   }
+  const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization || '');
+  if (!bearer) return res.status(401).end();
 
-  if (req.method === 'POST') {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const { action } = body;
-
-    if (action === 'subscribe') {
-      const { user, subscription } = body;
-      if (!user || !user.id || !subscription) {
-        return res.status(400).json({ error: 'Missing user or subscription' });
-      }
-      const subs = await kvGet('javier:subs', memoryStore.subscriptions);
-      subs[user.id] = { user, subscription, updatedAt: Date.now() };
-      memoryStore.subscriptions = subs;
-      await kvSet('javier:subs', subs);
-      return res.status(200).json({ ok: true });
-    }
-
-    if (action === 'message') {
-      const { msg } = body;
-      if (!msg) return res.status(400).json({ error: 'Missing msg' });
-      const messages = await kvGet('javier:messages', memoryStore.messages);
-      if (!messages.some((m) => m.id === msg.id)) {
-        messages.push(msg);
-      }
-      const trimmed = messages.slice(-200);
-      memoryStore.messages = trimmed;
-      await kvSet('javier:messages', trimmed);
-
-      if (vapidPublic && vapidPrivate) {
-        const subs = await kvGet('javier:subs', memoryStore.subscriptions);
-        const pushPayload = JSON.stringify({
-          title: `${msg.senderEmoji || '💬'} ${msg.senderName}`,
-          body: msg.text,
-          type: 'message',
-          channel: msg.channel
-        });
-        await Promise.all(
-          Object.entries(subs).map(async ([devId, entry]) => {
-            if (devId === msg.senderId) return;
-            try {
-              await webpush.sendNotification(entry.subscription, pushPayload);
-            } catch (err) {
-              if (err.statusCode === 404 || err.statusCode === 410) {
-                delete subs[devId];
-              }
-            }
-          })
-        );
-        await kvSet('javier:subs', subs);
-      }
-      return res.status(200).json({ ok: true });
-    }
-
-    if (action === 'call') {
-      const { callEvent } = body;
-      memoryStore.activeCall = callEvent && callEvent.status === 'ringing' ? callEvent : null;
-      await kvSet('javier:activeCall', memoryStore.activeCall);
-
-      if (callEvent && callEvent.status === 'ringing' && vapidPublic && vapidPrivate) {
-        const subs = await kvGet('javier:subs', memoryStore.subscriptions);
-        const pushPayload = JSON.stringify({
-          title: `${callEvent.videoMode ? '📹 Incoming Video Call' : '📞 Incoming Voice Call'}`,
-          body: `${callEvent.from.name} is calling you on Javier Family Connect`,
-          type: 'call',
-          channel: callEvent.channel,
-          callId: callEvent.callId,
-          videoMode: callEvent.videoMode
-        });
-        await Promise.all(
-          Object.entries(subs).map(async ([devId, entry]) => {
-            if (devId === callEvent.from.id) return;
-            try {
-              await webpush.sendNotification(entry.subscription, pushPayload);
-            } catch (err) {
-              if (err.statusCode === 404 || err.statusCode === 410) {
-                delete subs[devId];
-              }
-            }
-          })
-        );
-        await kvSet('javier:subs', subs);
-      }
-      return res.status(200).json({ ok: true });
-    }
-
-    return res.status(400).json({ error: 'Unknown action' });
+  let body;
+  try {
+    body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+  } catch {
+    return res.status(400).end();
   }
+  if (!body || !['startCall', 'endCall'].includes(body.action) ||
+      typeof body.callId !== 'string' || !/^call_[0-9a-f-]{36}$/.test(body.callId) ||
+      (body.action === 'startCall' && typeof body.videoMode !== 'boolean')) {
+    return res.status(400).end();
+  }
+  let app;
+  try {
+    app = adminApp();
+  } catch (error) {
+    console.error('Call alert configuration:', describeConfigError(error));
+    return res.status(503).end();
+  }
+  let identity;
+  try {
+    identity = await getAuth(app).verifyIdToken(bearer[1]);
+  } catch {
+    return res.status(401).end();
+  }
+  if (identity.email_verified !== true) return res.status(403).end();
 
-  return res.status(405).json({ error: 'Method not allowed' });
+  try {
+    const db = getFirestore(app);
+    const users = db.collection('users');
+    const signal = db.doc('callSignals/family');
+    const result = await db.runTransaction(async transaction => {
+      const [account, current] = await transaction.getAll(users.doc(identity.uid), signal);
+      const profile = account.data();
+      if (!activeAccount(profile)) return { status: 403 };
+      const previous = current.data();
+
+      if (body.action === 'endCall') {
+        if (previous?.callId !== body.callId || previous.from?.id !== identity.uid) {
+          return { status: 403 };
+        }
+        transaction.delete(signal);
+        return { status: 204 };
+      }
+
+      const now = Date.now();
+      if (previous?.expiresAt > now) {
+        const sameCall = previous.callId === body.callId && previous.from?.id === identity.uid;
+        return { status: sameCall ? 204 : 409 };
+      }
+      const call = {
+        callId: body.callId,
+        channel: 'family',
+        from: {
+          id: identity.uid,
+          name: typeof profile.displayName === 'string' ? profile.displayName.slice(0, 100) : 'Family member',
+          emoji: Object.hasOwn(roles, profile.familyRole) ? roles[profile.familyRole] : '👤'
+        },
+        videoMode: body.videoMode,
+        expiresAt: now + ringMs
+      };
+      transaction.set(signal, call);
+      return { status: 204, call };
+    });
+
+    if (!result.call || !vapidDetails.publicKey || !vapidDetails.privateKey) {
+      return res.status(result.status).end();
+    }
+
+    try {
+      const members = await users.where('status', '==', 'active').get();
+      const recipients = members.docs.filter(member => member.id !== identity.uid && activeAccount(member.data()));
+      const groups = await Promise.all(recipients.map(member => member.ref.collection('chatPushDevices').get()));
+      const payload = JSON.stringify({
+        type: 'call',
+        title: result.call.videoMode ? 'Incoming Video Call' : 'Incoming Voice Call',
+        body: `${result.call.from.name} is calling the Family Room.`,
+        channel: 'family',
+        callId: result.call.callId,
+        videoMode: result.call.videoMode
+      });
+      await Promise.all(groups.flatMap(group => group.docs).map(device => notifyDevice(device, payload, vapidDetails, 45)));
+    } catch (error) {
+      // The Firestore call signal remains available if push delivery fails.
+      console.warn('Call push dispatch failed', error.code || 'unknown');
+    }
+    return res.status(result.status).end();
+  } catch (error) {
+    console.error('Call signal failed', error.code || 'unknown');
+    return res.status(503).end();
+  }
 };
