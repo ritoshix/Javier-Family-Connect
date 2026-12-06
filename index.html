@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Javier Family Connect</title>
+  <meta name="application-name" content="Javier Connect" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Javier Connect" />
+  <meta name="theme-color" content="#4f46e5" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 12px); }
+    .safe-top { padding-top: env(safe-area-inset-top, 12px); }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.85; }
+      70% { transform: scale(1.25); opacity: 0; }
+      100% { transform: scale(0.95); opacity: 0; }
+    }
+    .pulse-ring { animation: pulseRing 1.8s infinite; }
+  </style>
+</head>
+<body class="h-dvh w-screen overflow-hidden flex flex-col text-slate-800 select-none">
+
+  <!-- ONE-TIME DEVICE IDENTITY LOCK MODAL -->
+  <div id="setupOverlay" class="fixed inset-0 z-50 bg-slate-900/90 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl shadow-2xl p-6 space-y-5">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <img src="./icons/icon-192.png" alt="Javier Connect" class="w-12 h-12 rounded-2xl shadow" />
+          <div>
+            <h1 class="text-xl font-bold text-slate-900">Javier Family Connect</h1>
+            <p class="text-xs text-slate-500">One-Time Device Setup</p>
+          </div>
+        </div>
+        <button id="setupInstallBtn" class="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-600 text-xs font-semibold hover:bg-indigo-100">
+          Install App
+        </button>
+      </div>
+
+      <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs text-amber-800">
+        <strong>Permanent Device Lock:</strong> Choose who owns this phone or tablet. Once locked, switching profiles or renaming is disabled on this device.
+      </div>
+
+      <div class="space-y-2">
+        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500">1. Select Family Role</label>
+        <div class="grid grid-cols-3 gap-2" id="roleGrid">
+          <button type="button" data-role="parent" data-default="Mom / Dad" data-emoji="🛡️"
+            class="role-card p-3 rounded-2xl border-2 border-indigo-600 bg-indigo-50 text-center transition">
+            <div class="text-2xl">🛡️</div>
+            <div class="text-xs font-bold mt-1 text-indigo-900">Parent</div>
+          </button>
+          <button type="button" data-role="son" data-default="Son" data-emoji="🚀"
+            class="role-card p-3 rounded-2xl border-2 border-slate-200 bg-white text-center transition">
+            <div class="text-2xl">🚀</div>
+            <div class="text-xs font-bold mt-1 text-slate-700">Son</div>
+          </button>
+          <button type="button" data-role="daughter" data-default="Daughter" data-emoji="🌸"
+            class="role-card p-3 rounded-2xl border-2 border-slate-200 bg-white text-center transition">
+            <div class="text-2xl">🌸</div>
+            <div class="text-xs font-bold mt-1 text-slate-700">Daughter</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="setupNameInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-500">2. Confirm Display Name (Locked Forever)</label>
+        <input id="setupNameInput" type="text" maxlength="24" value="Mom / Dad"
+          class="w-full px-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-semibold text-slate-900"
+          placeholder="Enter name..." />
+      </div>
+
+      <button id="lockIdentityBtn"
+        class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-bold shadow-lg shadow-indigo-200 transition">
+        Lock This Device &amp; Enter
+      </button>
+    </div>
+  </div>
+
+  <!-- MAIN APP SHELL -->
+  <header class="safe-top bg-indigo-600 text-white px-4 py-3 shadow-md flex items-center justify-between shrink-0">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <img src="./icons/icon-192.png" alt="Logo" class="w-9 h-9 rounded-xl bg-white/10 p-0.5 shrink-0" />
+      <div class="truncate">
+        <div class="font-bold text-base leading-tight truncate">Javier Family Connect</div>
+        <div class="text-[11px] text-indigo-200 flex items-center gap-1.5">
+          <span id="connDot" class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
+          <span id="connStatusText">Family Line Ready</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="enablePushBtn" class="px-2.5 py-1.5 rounded-xl bg-amber-400 text-slate-950 hover:bg-amber-300 text-xs font-bold transition" title="Enable Background Alerts">
+        🔔 Alerts
+      </button>
+      <button id="headerInstallBtn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold transition">
+        Install
+      </button>
+      <div id="lockedUserBadge" class="flex items-center gap-1.5 bg-indigo-800/80 border border-indigo-400/30 px-2.5 py-1.5 rounded-full text-xs font-semibold" title="Device identity locked">
+        <span id="badgeEmoji">🛡️</span>
+        <span id="badgeName" class="max-w-[80px] truncate">Locked</span>
+        <span class="text-indigo-300 text-[10px]">🔒</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- BACKGROUND PUSH BANNER (Dismissible once enabled) -->
+  <div id="pushBanner" class="hidden bg-indigo-50 border-b border-indigo-100 px-4 py-2 flex items-center justify-between text-xs text-indigo-900 shrink-0">
+    <span>Turn on <strong>Background Alerts</strong> to receive calls &amp; messages even when the app is closed.</span>
+    <button id="bannerEnablePushBtn" class="ml-2 px-3 py-1 rounded-lg bg-indigo-600 text-white font-bold shrink-0">Turn On</button>
+  </div>
+
+  <!-- CHANNEL TABS -->
+  <nav class="bg-white border-b border-slate-200 px-3 py-2 flex gap-2 overflow-x-auto shrink-0" id="channelBar"></nav>
+
+  <!-- CHAT MESSAGES AREA -->
+  <main id="messageList" class="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50"></main>
+
+  <!-- QUICK ACTION BAR + MESSAGE INPUT -->
+  <footer class="safe-bottom bg-white border-t border-slate-200 p-3 shrink-0 space-y-2">
+    <div class="flex items-center justify-between px-1">
+      <div class="flex items-center gap-2">
+        <span id="activeChannelLabel" class="text-xs font-semibold text-slate-500">Family Room</span>
+        <span id="outboxBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Queued offline</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="startVoiceCallBtn"
+          class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold transition">
+          <span>📞</span><span>Voice Call</span>
+        </button>
+        <button id="startVideoCallBtn"
+          class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition">
+          <span>📹</span><span>Video Call</span>
+        </button>
+      </div>
+    </div>
+
+    <form id="messageForm" class="flex items-center gap-2">
+      <input id="messageInput" type="text" autocomplete="off"
+        placeholder="Send a message to family..."
+        class="flex-1 px-4 py-3 rounded-2xl bg-slate-100 focus:bg-white border border-transparent focus:border-indigo-400 focus:outline-none text-sm select-text" />
+      <button type="submit"
+        class="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-sm shadow transition">
+        Send
+      </button>
+    </form>
+  </footer>
+
+  <!-- ACTIVE / INCOMING CALL OVERLAY -->
+  <div id="callOverlay" class="hidden fixed inset-0 z-40 bg-slate-950 text-white flex flex-col justify-between p-6">
+    <div class="safe-top flex items-center justify-between">
+      <div>
+        <span id="callModeBadge" class="px-3 py-1 rounded-full bg-indigo-600/40 border border-indigo-400/30 text-xs font-semibold">Video Call</span>
+        <h2 id="callPeerTitle" class="text-2xl font-bold mt-2">Family Room</h2>
+        <p id="callStatusText" class="text-sm text-slate-300 mt-0.5">Calling...</p>
+      </div>
+      <div id="callTimer" class="font-mono text-sm bg-white/10 px-3 py-1.5 rounded-xl">00:00</div>
+    </div>
+
+    <!-- Video Stage -->
+    <div class="relative flex-1 my-4 rounded-3xl overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center">
+      <video id="remoteVideo" autoplay playsinline class="w-full h-full object-cover hidden"></video>
+      <div id="audioAvatarStage" class="flex flex-col items-center justify-center text-center p-6">
+        <div class="relative flex items-center justify-center">
+          <span class="pulse-ring absolute w-28 h-28 rounded-full bg-indigo-500/40"></span>
+          <div id="callAvatarEmoji" class="relative w-24 h-24 rounded-full bg-indigo-600 flex items-center justify-center text-5xl shadow-xl">👨‍👩‍👧‍👦</div>
+        </div>
+        <p class="mt-4 text-sm text-slate-300">Javier Family Private Channel • Screen Awake</p>
+      </div>
+
+      <!-- Local PiP Camera -->
+      <video id="localVideo" autoplay muted playsinline
+        class="hidden absolute bottom-4 right-4 w-28 h-40 rounded-2xl object-cover border-2 border-white/40 shadow-xl bg-black"></video>
+    </div>
+
+    <!-- Incoming Answer/Decline vs Active Controls -->
+    <div id="incomingCallControls" class="hidden flex items-center justify-center gap-6 pb-4">
+      <button id="declineCallBtn" class="w-16 h-16 rounded-full bg-rose-600 hover:bg-rose-700 flex items-center justify-center text-2xl shadow-lg">📵</button>
+      <button id="acceptCallBtn" class="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-600 flex items-center justify-center text-2xl shadow-lg">📞</button>
+    </div>
+
+    <div id="activeCallControls" class="flex items-center justify-center gap-4 pb-4">
+      <button id="toggleMicBtn" class="w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xl" title="Mute / Unmute">🎙️</button>
+      <button id="toggleCamBtn" class="w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xl" title="Camera On / Off">📷</button>
+      <button id="flipCamBtn" class="w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xl" title="Flip Front/Back Camera">🔄</button>
+      <button id="endCallBtn" class="w-16 h-16 rounded-full bg-rose-600 hover:bg-rose-700 flex items-center justify-center text-2xl shadow-lg" title="End Call">📵</button>
+    </div>
+  </div>
+
+  <!-- PWA INSTALL & BACKGROUND SETUP MODAL -->
+  <div id="installModal" class="hidden fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-slate-900">Install Javier Connect</h3>
+        <button id="closeInstallModal" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold">✕</button>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        Install <strong>Javier Family Connect</strong> onto each phone's Home Screen so background push notifications and incoming call alerts work properly:
+      </p>
+      <div class="space-y-2.5 text-xs">
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <div class="font-bold text-slate-800">🤖 Android (Chrome)</div>
+          <p class="text-slate-600 mt-0.5">Tap <strong>⋮ Menu → Install app</strong>, then tap <strong>🔔 Alerts</strong> in the top bar and allow notifications.</p>
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <div class="font-bold text-slate-800">🍎 iPhone / iPad (Safari 16.4+)</div>
+          <p class="text-slate-600 mt-0.5">Tap <strong>Share → Add to Home Screen</strong> first. Open the app from your Home Screen icon, then tap <strong>🔔 Alerts</strong> to enable iOS push alerts.</p>
+        </div>
+      </div>
+      <button id="closeInstallModalBottom" class="w-full py-3 rounded-2xl bg-indigo-600 text-white font-bold text-sm">Got It</button>
+    </div>
+  </div>
+
+  <script>
+    // --- SERVICE WORKER & BACKGROUND MESSAGE LISTENER ---
+    let swRegistration = null;
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      window.addEventListener('load', async () => {
+        try {
+          swRegistration = await navigator.serviceWorker.register('./sw.js');
+        } catch (e) {}
+      });
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'FLUSH_OUTBOX') {
+          flushOutbox();
+        }
+      });
+    }
+
+    // --- INSTALL PROMPT ---
+    let deferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+    });
+
+    async function triggerInstall() {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+      } else {
+        document.getElementById('installModal').classList.remove('hidden');
+      }
+    }
+    document.getElementById('headerInstallBtn').addEventListener('click', triggerInstall);
+    document.getElementById('setupInstallBtn').addEventListener('click', triggerInstall);
+    document.getElementById('closeInstallModal').addEventListener('click', () => document.getElementById('installModal').classList.add('hidden'));
+    document.getElementById('closeInstallModalBottom').addEventListener('click', () => document.getElementById('installModal').classList.add('hidden'));
+
+    // --- ONE-TIME DEVICE IDENTITY LOCK ---
+    const LOCK_KEY = 'javier_family_connect_locked_user';
+    const LEGACY_KEY = 'family_connect_locked_user';
+    const MSG_KEY = 'javier_family_connect_messages';
+    const OUTBOX_KEY = 'javier_family_connect_outbox';
+
+    function getLockedUser() {
+      try {
+        const raw = localStorage.getItem(LOCK_KEY) || localStorage.getItem(LEGACY_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.name && parsed.role) {
+          localStorage.setItem(LOCK_KEY, JSON.stringify(parsed));
+          return parsed;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    let currentUser = getLockedUser();
+    let selectedRole = { role: 'parent', emoji: '🛡️', defaultName: 'Mom / Dad' };
+
+    const setupOverlay = document.getElementById('setupOverlay');
+    const setupNameInput = document.getElementById('setupNameInput');
+
+    if (currentUser) {
+      setupOverlay.remove();
+      applyLockedUserUI(currentUser);
+    } else {
+      document.querySelectorAll('.role-card').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.role-card').forEach((b) => {
+            b.classList.remove('border-indigo-600', 'bg-indigo-50');
+            b.classList.add('border-slate-200', 'bg-white');
+          });
+          btn.classList.remove('border-slate-200', 'bg-white');
+          btn.classList.add('border-indigo-600', 'bg-indigo-50');
+          selectedRole = {
+            role: btn.dataset.role,
+            emoji: btn.dataset.emoji,
+            defaultName: btn.dataset.default
+          };
+          setupNameInput.value = selectedRole.defaultName;
+        });
+      });
+
+      document.getElementById('lockIdentityBtn').addEventListener('click', () => {
+        const cleanName = setupNameInput.value.trim();
+        if (!cleanName) {
+          setupNameInput.focus();
+          return;
+        }
+        const identity = {
+          id: selectedRole.role + '_' + Math.random().toString(36).slice(2, 8),
+          role: selectedRole.role,
+          emoji: selectedRole.emoji,
+          name: cleanName,
+          lockedAt: Date.now()
+        };
+        localStorage.setItem(LOCK_KEY, JSON.stringify(identity));
+        currentUser = identity;
+        setupOverlay.remove();
+        applyLockedUserUI(identity);
+        renderChannels();
+        renderMessages();
+        checkPushBanner();
+      });
+    }
+
+    function applyLockedUserUI(user) {
+      document.getElementById('badgeEmoji').textContent = user.emoji;
+      document.getElementById('badgeName').textContent = user.name;
+    }
+
+    // --- WEB PUSH SUBSCRIPTION (BACKGROUND ALERTS) ---
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = window.atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+      return outputArray;
+    }
+
+    function checkPushBanner() {
+      if (!('Notification' in window) || !('PushManager' in window)) return;
+      if (Notification.permission === 'granted') {
+        document.getElementById('enablePushBtn').textContent = '🔔 On';
+        document.getElementById('enablePushBtn').classList.replace('bg-amber-400', 'bg-emerald-400');
+        document.getElementById('pushBanner').classList.add('hidden');
+        registerPushSubscription();
+      } else if (Notification.permission === 'default' && currentUser) {
+        document.getElementById('pushBanner').classList.remove('hidden');
+      }
+    }
+
+    async function registerPushSubscription() {
+      if (!currentUser || !('serviceWorker' in navigator)) return;
+      try {
+        const reg = swRegistration || await navigator.serviceWorker.ready;
+        const vapidRes = await fetch('./api/push?action=vapid');
+        if (!vapidRes.ok) return;
+        const { publicKey } = await vapidRes.json();
+        if (!publicKey) return;
+
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(publicKey)
+          });
+        }
+        await fetch('./api/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'subscribe', user: currentUser, subscription: sub })
+        });
+      } catch (e) {}
+    }
+
+    async function enableBackgroundAlerts() {
+      if (!('Notification' in window)) {
+        document.getElementById('installModal').classList.remove('hidden');
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        document.getElementById('enablePushBtn').textContent = '🔔 On';
+        document.getElementById('enablePushBtn').classList.replace('bg-amber-400', 'bg-emerald-400');
+        document.getElementById('pushBanner').classList.add('hidden');
+        await registerPushSubscription();
+      } else {
+        document.getElementById('installModal').classList.remove('hidden');
+      }
+    }
+
+    document.getElementById('enablePushBtn').addEventListener('click', enableBackgroundAlerts);
+    document.getElementById('bannerEnablePushBtn').addEventListener('click', enableBackgroundAlerts);
+
+    // --- CHANNELS, REAL-TIME SYNC & OFFLINE OUTBOX ---
+    const CHANNELS = [
+      { id: 'family', label: 'Family Room', emoji: '🏠' },
+      { id: 'parent', label: 'Mom / Dad', emoji: '🛡️' },
+      { id: 'son', label: 'Son', emoji: '🚀' },
+      { id: 'daughter', label: 'Daughter', emoji: '🌸' }
+    ];
+
+    let activeChannel = 'family';
+    let lastHandledCallId = null;
+    const syncChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('javier_connect_sync') : null;
+
+    function loadMessages() {
+      try {
+        return JSON.parse(localStorage.getItem(MSG_KEY)) || [
+          {
+            id: 'welcome_1',
+            channel: 'family',
+            senderName: 'Javier Family Connect',
+            senderEmoji: '🏠',
+            senderRole: 'system',
+            text: 'Welcome to Javier Family Connect! Tap 🔔 Alerts to receive background calls and messages.',
+            ts: Date.now()
+          }
+        ];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveMessages(msgs) {
+      localStorage.setItem(MSG_KEY, JSON.stringify(msgs.slice(-200)));
+    }
+
+    function getChannelKey(chId) {
+      if (chId === 'family' || !currentUser) return 'family';
+      const pair = [currentUser.role, chId].sort().join('_');
+      return 'dm_' + pair;
+    }
+
+    function renderChannels() {
+      const bar = document.getElementById('channelBar');
+      bar.innerHTML = '';
+      CHANNELS.forEach((ch) => {
+        if (currentUser && ch.id === currentUser.role) return;
+        const btn = document.createElement('button');
+        const active = activeChannel === ch.id;
+        btn.className = `px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shrink-0 transition ${
+          active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+        }`;
+        btn.innerHTML = `<span>${ch.emoji}</span><span>${ch.label}</span>`;
+        btn.addEventListener('click', () => {
+          activeChannel = ch.id;
+          document.getElementById('activeChannelLabel').textContent = ch.label;
+          renderChannels();
+          renderMessages();
+        });
+        bar.appendChild(btn);
+      });
+    }
+
+    function renderMessages() {
+      const list = document.getElementById('messageList');
+      const key = getChannelKey(activeChannel);
+      const msgs = loadMessages().filter((m) => m.channel === key);
+      list.innerHTML = '';
+
+      if (msgs.length === 0) {
+        list.innerHTML = `<div class="text-center text-xs text-slate-400 mt-10">No messages yet in this chat. Say hi! 👋</div>`;
+        return;
+      }
+
+      msgs.forEach((m) => {
+        const isMine = currentUser && m.senderId === currentUser.id;
+        const time = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const row = document.createElement('div');
+        row.className = `flex flex-col ${isMine ? 'items-end' : 'items-start'}`;
+        row.innerHTML = `
+          <div class="text-[11px] text-slate-400 mb-0.5 px-1">${m.senderEmoji || '💬'} ${escapeHtml(m.senderName)} • ${time}</div>
+          <div class="max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
+            isMine
+              ? 'bg-indigo-600 text-white rounded-br-sm'
+              : m.isCallLog
+              ? 'bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-bl-sm'
+              : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+          }">${escapeHtml(m.text)}</div>
+        `;
+        list.appendChild(row);
+      });
+      list.scrollTop = list.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    // Queue message locally if offline & register Background Sync
+    function queueOutbox(msg) {
+      const q = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
+      q.push(msg);
+      localStorage.setItem(OUTBOX_KEY, JSON.stringify(q));
+      document.getElementById('outboxBadge').classList.remove('hidden');
+      if ('serviceWorker' in navigator && 'SyncManager' in window) {
+        navigator.serviceWorker.ready.then((reg) => reg.sync.register('javier-outbox-sync')).catch(() => {});
+      }
+    }
+
+    async function flushOutbox() {
+      const q = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
+      if (q.length === 0) {
+        document.getElementById('outboxBadge').classList.add('hidden');
+        return;
+      }
+      const remaining = [];
+      for (const msg of q) {
+        try {
+          const res = await fetch('./api/push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'message', msg })
+          });
+          if (!res.ok) remaining.push(msg);
+        } catch (e) {
+          remaining.push(msg);
+        }
+      }
+      localStorage.setItem(OUTBOX_KEY, JSON.stringify(remaining));
+      if (remaining.length === 0) {
+        document.getElementById('outboxBadge').classList.add('hidden');
+      }
+    }
+
+    window.addEventListener('online', () => {
+      document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-emerald-400 inline-block';
+      document.getElementById('connStatusText').textContent = 'Family Line Ready';
+      flushOutbox();
+    });
+
+    window.addEventListener('offline', () => {
+      document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-amber-400 inline-block';
+      document.getElementById('connStatusText').textContent = 'Offline (Messages Queued)';
+    });
+
+    async function postMessage(text, isCallLog = false) {
+      if (!currentUser || !text.trim()) return;
+      const msg = {
+        id: 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        channel: getChannelKey(activeChannel),
+        senderId: currentUser.id,
+        senderName: currentUser.name,
+        senderEmoji: currentUser.emoji,
+        senderRole: currentUser.role,
+        text: text.trim(),
+        isCallLog,
+        ts: Date.now()
+      };
+      const all = loadMessages();
+      all.push(msg);
+      saveMessages(all);
+      renderMessages();
+      if (syncChannel) syncChannel.postMessage({ type: 'NEW_MESSAGE', msg });
+
+      try {
+        const res = await fetch('./api/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'message', msg })
+        });
+        if (!res.ok) queueOutbox(msg);
+      } catch (e) {
+        queueOutbox(msg);
+      }
+    }
+
+    document.getElementById('messageForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('messageInput');
+      postMessage(input.value);
+      input.value = '';
+    });
+
+    // Background polling sync when app is open/resumed
+    async function pollServerSync() {
+      if (!currentUser) return;
+      try {
+        const res = await fetch('./api/push?action=sync');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.messages) && data.messages.length > 0) {
+          const local = loadMessages();
+          const map = new Map(local.map((m) => [m.id, m]));
+          let added = false;
+          data.messages.forEach((m) => {
+            if (!map.has(m.id)) {
+              map.set(m.id, m);
+              added = true;
+            }
+          });
+          if (added) {
+            const merged = Array.from(map.values()).sort((a, b) => a.ts - b.ts);
+            saveMessages(merged);
+            renderMessages();
+          }
+        }
+        if (data.activeCall && data.activeCall.from && data.activeCall.from.id !== currentUser.id) {
+          if (lastHandledCallId !== data.activeCall.callId && Date.now() - data.activeCall.ts < 45000) {
+            lastHandledCallId = data.activeCall.callId;
+            showIncomingCall(data.activeCall);
+          }
+        }
+      } catch (e) {}
+    }
+
+    setInterval(() => {
+      if (document.visibilityState === 'visible') pollServerSync();
+    }, 3500);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        pollServerSync();
+        flushOutbox();
+      }
+    });
+
+    // --- VOICE & VIDEO CALLING WITH SCREEN WAKE LOCK ---
+    let localStream = null;
+    let wakeLock = null;
+    let facingMode = 'user';
+    let isVideoCall = false;
+    let micMuted = false;
+    let camOff = false;
+    let callTimerInterval = null;
+    let callSeconds = 0;
+
+    const callOverlay = document.getElementById('callOverlay');
+    const localVideo = document.getElementById('localVideo');
+
+    async function requestScreenWakeLock() {
+      try {
+        if ('wakeLock' in navigator) {
+          wakeLock = await navigator.wakeLock.request('screen');
+        }
+      } catch (e) {}
+    }
+
+    function releaseScreenWakeLock() {
+      if (wakeLock) {
+        wakeLock.release().catch(() => {});
+        wakeLock = null;
+      }
+    }
+
+    function showIncomingCall(callData) {
+      isVideoCall = !!callData.videoMode;
+      document.getElementById('callModeBadge').textContent = isVideoCall ? '📹 Incoming Video Call' : '📞 Incoming Voice Call';
+      document.getElementById('callPeerTitle').textContent = callData.from.name;
+      document.getElementById('callAvatarEmoji').textContent = callData.from.emoji;
+      document.getElementById('callStatusText').textContent = 'Ringing...';
+      document.getElementById('activeCallControls').classList.add('hidden');
+      document.getElementById('incomingCallControls').classList.remove('hidden');
+      callOverlay.classList.remove('hidden');
+      requestScreenWakeLock();
+    }
+
+    async function startCall(videoMode) {
+      if (!currentUser) return;
+      isVideoCall = videoMode;
+      micMuted = false;
+      camOff = false;
+      callSeconds = 0;
+
+      const ch = CHANNELS.find((c) => c.id === activeChannel) || CHANNELS[0];
+      document.getElementById('callModeBadge').textContent = videoMode ? '📹 Video Call' : '📞 Voice Call';
+      document.getElementById('callPeerTitle').textContent = ch.label;
+      document.getElementById('callAvatarEmoji').textContent = ch.emoji;
+      document.getElementById('callStatusText').textContent = 'Connected • Family Line';
+      document.getElementById('callTimer').textContent = '00:00';
+      document.getElementById('incomingCallControls').classList.add('hidden');
+      document.getElementById('activeCallControls').classList.remove('hidden');
+
+      callOverlay.classList.remove('hidden');
+      requestScreenWakeLock();
+      postMessage(`${videoMode ? '📹 Started a video call' : '📞 Started a voice call'}`, true);
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: videoMode ? { facingMode } : false
+        });
+        if (videoMode) {
+          localVideo.srcObject = localStream;
+          localVideo.classList.remove('hidden');
+        } else {
+          localVideo.classList.add('hidden');
+        }
+      } catch (err) {
+        document.getElementById('callStatusText').textContent = 'Audio/Preview fallback (Check camera/mic permissions)';
+        localVideo.classList.add('hidden');
+      }
+
+      const callEvent = {
+        callId: 'call_' + Date.now(),
+        status: 'ringing',
+        from: currentUser,
+        channel: getChannelKey(activeChannel),
+        videoMode,
+        ts: Date.now()
+      };
+
+      if (syncChannel) syncChannel.postMessage({ type: 'INCOMING_CALL', ...callEvent });
+      fetch('./api/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'call', callEvent })
+      }).catch(() => {});
+
+      clearInterval(callTimerInterval);
+      callTimerInterval = setInterval(() => {
+        callSeconds++;
+        const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
+        const secs = String(callSeconds % 60).padStart(2, '0');
+        document.getElementById('callTimer').textContent = `${mins}:${secs}`;
+      }, 1000);
+    }
+
+    function endCall() {
+      clearInterval(callTimerInterval);
+      releaseScreenWakeLock();
+      if (localStream) {
+        localStream.getTracks().forEach((t) => t.stop());
+        localStream = null;
+      }
+      localVideo.srcObject = null;
+      localVideo.classList.add('hidden');
+      callOverlay.classList.add('hidden');
+
+      fetch('./api/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'call', callEvent: { status: 'ended' } })
+      }).catch(() => {});
+
+      if (callSeconds > 0) {
+        const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
+        const secs = String(callSeconds % 60).padStart(2, '0');
+        postMessage(`Call ended (${mins}:${secs})`, true);
+      }
+    }
+
+    document.getElementById('startVoiceCallBtn').addEventListener('click', () => startCall(false));
+    document.getElementById('startVideoCallBtn').addEventListener('click', () => startCall(true));
+    document.getElementById('endCallBtn').addEventListener('click', endCall);
+    document.getElementById('declineCallBtn').addEventListener('click', endCall);
+    document.getElementById('acceptCallBtn').addEventListener('click', () => startCall(isVideoCall));
+
+    document.getElementById('toggleMicBtn').addEventListener('click', (e) => {
+      micMuted = !micMuted;
+      if (localStream) localStream.getAudioTracks().forEach((t) => (t.enabled = !micMuted));
+      e.currentTarget.textContent = micMuted ? '🔇' : '🎙️';
+      e.currentTarget.classList.toggle('bg-rose-600', micMuted);
+    });
+
+    document.getElementById('toggleCamBtn').addEventListener('click', (e) => {
+      if (!isVideoCall) return;
+      camOff = !camOff;
+      if (localStream) localStream.getVideoTracks().forEach((t) => (t.enabled = !camOff));
+      e.currentTarget.textContent = camOff ? '🚫' : '📷';
+      e.currentTarget.classList.toggle('bg-rose-600', camOff);
+    });
+
+    document.getElementById('flipCamBtn').addEventListener('click', async () => {
+      if (!isVideoCall || !localStream) return;
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      localStream.getTracks().forEach((t) => t.stop());
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode } });
+        localVideo.srcObject = localStream;
+      } catch (e) {}
+    });
+
+    if (syncChannel) {
+      syncChannel.onmessage = (event) => {
+        const data = event.data;
+        if (data.type === 'NEW_MESSAGE') {
+          renderMessages();
+        } else if (data.type === 'INCOMING_CALL' && currentUser && data.from.id !== currentUser.id) {
+          showIncomingCall(data);
+        }
+      };
+    }
+
+    // Handle deep links from background Push Notifications
+    const params = new URLSearchParams(location.search);
+    if (params.get('channel')) {
+      const targetCh = params.get('channel');
+      if (CHANNELS.some((c) => c.id === targetCh)) {
+        activeChannel = targetCh;
+      }
+    }
+
+    renderChannels();
+    renderMessages();
+    checkPushBanner();
+    pollServerSync();
+    flushOutbox();
+  </script>
+</body>
+</html>

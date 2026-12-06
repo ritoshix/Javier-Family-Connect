@@ -1,0 +1,11 @@
+{
+  "name": "javier-family-connect",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "generate-vapid": "npx web-push generate-vapid-keys --json"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}
