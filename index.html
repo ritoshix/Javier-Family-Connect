@@ -196,7 +196,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion">16</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion">17</span>
     </p>
   </footer>
 
@@ -301,7 +301,11 @@
       }
 
       dialog.addEventListener('close', () => rememberVersion(shownVersion));
-      try { acknowledgedVersion = Number(localStorage.getItem(seenKey)) || version; } catch {}
+      try {
+        const previousVersion = Number(localStorage.getItem(seenKey));
+        const returningDevice = localStorage.getItem('jfc_presence_device');
+        acknowledgedVersion = previousVersion || (returningDevice ? version - 1 : version);
+      } catch {}
       if (acknowledgedVersion < version) showUpdate(version);
       else rememberVersion(version);
 
@@ -1131,13 +1135,14 @@
       for (let index = activeFirestoreMessages.length - 1; index >= 0; index--) {
         const msg = activeFirestoreMessages[index];
         if (!msg.messageAt || !rows[index]) continue;
-        const row = rows[index];
-        const bounds = row.getBoundingClientRect();
+        const bubble = rows[index].querySelector('[data-message-bubble]');
+        if (!bubble) continue;
+        const bounds = bubble.getBoundingClientRect();
         const top = Math.max(bounds.top, viewport.top, 0);
         const bottom = Math.min(bounds.bottom, viewport.bottom, window.innerHeight);
         if (bottom <= top) continue;
         const point = document.elementFromPoint((bounds.left + bounds.right) / 2, (top + bottom) / 2);
-        if (!row.contains(point)) continue;
+        if (!bubble.contains(point)) continue;
         position = { messageId: msg.id, messageAt: msg.messageAt };
         break;
       }
@@ -1166,6 +1171,9 @@
 
     messageList.addEventListener('scroll', scheduleReadReceipt, { passive: true });
     window.addEventListener('resize', scheduleReadReceipt);
+    window.addEventListener('focus', scheduleReadReceipt);
+    window.addEventListener('pageshow', scheduleReadReceipt);
+    document.getElementById('appUpdateDialog').addEventListener('close', scheduleReadReceipt);
 
     function renderMessages(preserveScroll = false) {
       const list = document.getElementById('messageList');
@@ -1185,7 +1193,7 @@
         row.className = `flex flex-col ${isMine ? 'items-end' : 'items-start'}`;
         row.innerHTML = `
           <div class="text-[11px] text-slate-400 mb-0.5 px-1">${m.senderEmoji || '💬'} ${escapeHtml(m.senderName)} • ${time}</div>
-          <div class="max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
+          <div data-message-bubble class="max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
             isMine
               ? 'bg-indigo-600 text-white rounded-br-sm'
               : m.isCallLog

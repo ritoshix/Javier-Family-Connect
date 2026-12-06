@@ -1,4 +1,4 @@
-const CACHE_NAME = 'javier-connect-v16';
+const CACHE_NAME = 'javier-connect-v17';
 const ASSETS = [
   './',
   './index.html',
