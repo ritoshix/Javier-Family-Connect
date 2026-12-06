@@ -307,6 +307,11 @@
     document.getElementById('closeInstallModal').addEventListener('click', () => document.getElementById('installModal').classList.add('hidden'));
     document.getElementById('closeInstallModalBottom').addEventListener('click', () => document.getElementById('installModal').classList.add('hidden'));
 
+    const CHAT_ALERT_PREFIX = 'jfc_chat_alert:';
+    const CHAT_ALERT_MAX_AGE_MS = 300_000;
+    let flushingChatAlerts = false;
+    let chatAlertRetryTimer;
+
     const OUTBOX_KEY = 'javier_family_connect_outbox';
     let currentUser = null;
     let unsubscribeProfile = null;
@@ -390,6 +395,7 @@
       currentUser = null;
       presence.stop();
       clearInterval(callPollTimer);
+      clearInterval(chatAlertRetryTimer);
       callPollTimer = null;
       unsubscribeRoomMessages?.();
       unsubscribeRoomMessages = null;
@@ -447,7 +453,11 @@
       callPollTimer = setInterval(() => {
         if (document.visibilityState === 'visible') pollServerSync();
       }, 3500);
+      chatAlertRetryTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') flushChatAlerts();
+      }, 15000);
       flushOutbox();
+      flushChatAlerts();
 
       if (profile.role === 'admin' && firebaseUser.email.toLowerCase() === FAMILY_ADMIN_EMAIL.toLowerCase()) {
         document.getElementById('adminDashboardBtn').classList.remove('hidden');
@@ -957,6 +967,55 @@
       }
     }
 
+    async function requestChatAlert(user, alert) {
+      const token = await user.getIdToken();
+      if (auth.currentUser?.uid !== user.uid) return false;
+      const response = await fetch('./api/chat-alert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ roomId: alert.roomId, messageId: alert.messageId }),
+        keepalive: true
+      });
+      return response.ok || [400, 403].includes(response.status);
+    }
+
+    function queueChatAlert(messageRef, msg) {
+      if (msg.isCallLog) return;
+      const alert = {
+        uid: msg.senderId, roomId: msg.channel || 'family',
+        messageId: messageRef.id, queuedAt: Date.now()
+      };
+      try {
+        localStorage.setItem(CHAT_ALERT_PREFIX + messageRef.id, JSON.stringify(alert));
+        flushChatAlerts();
+      } catch {
+        const user = auth.currentUser;
+        if (user?.uid === alert.uid) requestChatAlert(user, alert).catch(() => {});
+      }
+    }
+
+    async function flushChatAlerts() {
+      const user = auth.currentUser;
+      if (flushingChatAlerts || !user || currentUser?.uid !== user.uid || !navigator.onLine) return;
+      flushingChatAlerts = true;
+      try {
+        const keys = Object.keys(localStorage).filter(key => key.startsWith(CHAT_ALERT_PREFIX));
+        for (const key of keys) {
+          if (auth.currentUser?.uid !== user.uid || currentUser?.uid !== user.uid) break;
+          const alert = JSON.parse(localStorage.getItem(key) || 'null');
+          if (!alert || Date.now() - alert.queuedAt >= CHAT_ALERT_MAX_AGE_MS) {
+            localStorage.removeItem(key);
+          } else if (alert.uid === user.uid && await requestChatAlert(user, alert)) {
+            localStorage.removeItem(key);
+          }
+        }
+      } catch {
+        // A later foreground or connectivity event retries pending alerts.
+      } finally {
+        flushingChatAlerts = false;
+      }
+    }
+
     async function flushOutbox() {
       const q = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
       if (q.length === 0) {
@@ -966,7 +1025,7 @@
       const remaining = [];
       for (const msg of q) {
         try {
-          await addDoc(collection(db, 'rooms', msg.channel || 'family', 'messages'), {
+          const messageRef = await addDoc(collection(db, 'rooms', msg.channel || 'family', 'messages'), {
             senderId: msg.senderId,
             senderName: msg.senderName,
             senderEmoji: msg.senderEmoji || '💬',
@@ -976,6 +1035,7 @@
             ts: msg.ts || Date.now(),
             createdAt: serverTimestamp()
           });
+          queueChatAlert(messageRef, msg);
         } catch (error) {
           remaining.push(msg);
         }
@@ -990,6 +1050,7 @@
       if (currentUser) {
         checkPushBanner();
         flushOutbox();
+        flushChatAlerts();
       }
     });
 
@@ -1000,7 +1061,7 @@
 
     async function writeFirestoreMessage(msg) {
       const roomKey = msg.channel;
-      await addDoc(collection(db, 'rooms', roomKey, 'messages'), {
+      const messageRef = await addDoc(collection(db, 'rooms', roomKey, 'messages'), {
         senderId: currentUser.id,
         senderName: currentUser.name,
         senderEmoji: currentUser.emoji,
@@ -1010,6 +1071,7 @@
         ts: msg.ts,
         createdAt: serverTimestamp()
       });
+      queueChatAlert(messageRef, msg);
     }
 
     async function postMessage(text, isCallLog = false) {
@@ -1079,6 +1141,7 @@
       if (currentUser && document.visibilityState === 'visible') {
         pollServerSync();
         flushOutbox();
+        flushChatAlerts();
       }
     });
     window.addEventListener('pageshow', presence.refresh);

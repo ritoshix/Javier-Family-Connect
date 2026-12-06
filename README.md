@@ -15,7 +15,7 @@ A private family communication Progressive Web App (PWA), with Firebase Authenti
 
 1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
 2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
-3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v11`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v12`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
 4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
 5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
@@ -53,22 +53,13 @@ Firestore has no native disconnect hook, so closing or backgrounding the app can
 Private UID-based chats, authenticated server-side push, and remote WebRTC audio/video are future phases.
 
 
-## Background chat alerts
+## Background chat alerts on Firebase Spark and Vercel
 
-The `notifyNewChatMessage` Firebase Function listens for newly saved Firestore messages, including messages saved after a device reconnects. It alerts approved recipients in the Family Room or in the two roles for a direct-message room. It skips the sender and call-log entries. A notification contains a generic message with no chat text on the lock screen. When tapped, it opens the corresponding accessible chat. Existing call alerts continue through Vercel.
+After Firestore confirms a message was saved, the sender's app asks Vercel to send a background alert. The Vercel endpoint verifies the Firebase ID token, current account status, room access, and ownership of that message. Alert recipients must belong to the chat and have enabled Alerts. The message body stays off the lock screen. Existing call alerts continue through the original endpoint.
 
-### Enable delivery in production
+1. In Firebase Console, publish this revision's complete `firestore.rules` for the existing default Firestore database. The account's device registration uses these rules. This deployment requires no Cloud Functions or Firebase Blaze plan.
+2. In the Google Cloud Console for the same Firebase project, create a dedicated service account for chat alerts. Grant it **Cloud Datastore User** on the project and create a JSON key for the account. In **Vercel → Project → Settings → Environment Variables**, add the entire JSON file contents as the sensitive Production variable `FIREBASE_SERVICE_ACCOUNT_JSON`. Keep the key out of source control and chat.
+3. Keep the existing Vercel `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and optional `VAPID_SUBJECT` values. Deploy this revision to Vercel after setting the variables and publishing the rules.
+4. Reopen the app once on each phone and enable **Alerts** if needed. On iOS, open the app installed to the Home Screen. Close the receiving app, send a message from another device, and check that tapping the alert opens the chat. Verify that a role chat alerts only the applicable roles.
 
-1. Make sure `javier-family-connect` is on the **Blaze** plan and use a Firebase CLI account with permission to deploy Cloud Functions, update Firestore rules, and configure Secret Manager. The function runs in `asia-southeast1`.
-2. In a secure local file outside this repository, prepare one JSON object with the existing Vercel Web Push values mapped as `subject` from `VAPID_SUBJECT`, `publicKey` from `VAPID_PUBLIC_KEY`, and `privateKey` from `VAPID_PRIVATE_KEY`. If Vercel uses the default subject, use `mailto:family@javierconnect.app`. Use the same key pair so existing browser subscriptions continue working.
-3. Set the Firebase secret from that private file, then deploy the trigger and updated rules from the repository root.
-
-   ```sh
-   firebase functions:secrets:set JFC_WEB_PUSH_VAPID --project javier-family-connect --data-file /path/to/private-vapid.json
-   firebase deploy --project javier-family-connect --only firestore:rules,functions:notifyNewChatMessage
-   ```
-
-4. Deploy the web app with Vercel and reopen the installed app once on every device that should receive alerts. Use **Alerts** to grant permission if needed. A device that already granted permission registers for chat alerts automatically on reopen.
-5. Open a chat on one approved device, close the app on another, and send a new message. Verify that the second device receives and opens the alert, the sender receives no alert, and accounts outside a role-pair room receive no alert for that chat. On iOS use the version installed from Safari to the Home Screen.
-
-Never commit the private key or the temporary JSON file. Delivery depends on browser and OS notification permissions, network availability, and the push provider. Keep the existing Vercel keys configured for call alerts.
+The sender's app retries its request on reopening or reconnecting for up to five minutes after saving. If the sender closes the app before it can queue the request, the saved chat message may have no alert. Vercel and Firestore usage count toward their respective free quotas.

@@ -1,0 +1,148 @@
+const { cert, getApps, initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
+const webPush = require('web-push');
+
+const projectId = 'javier-family-connect';
+const adminEmail = 'christianmjavier@gmail.com';
+const maxAgeMs = 300_000;
+const roles = ['daughter', 'parent', 'relative', 'son'];
+const directRooms = new Map(roles.flatMap((first, index) =>
+  roles.slice(index + 1).map(second => [`dm_${first}_${second}`, [first, second]])));
+const pushHosts = new Set([
+  'fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'
+]);
+
+function supportedEndpoint(endpoint) {
+  try {
+    const url = new URL(endpoint);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      (pushHosts.has(url.hostname) || /^[a-z0-9-]+\.notify\.windows\.com$/.test(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
+function adminApp() {
+  const existing = getApps().find(app => app.name === 'jfc-chat-alert');
+  if (existing) return existing;
+  const account = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  if (account.project_id !== projectId) throw new Error('Unexpected Firebase project');
+  return initializeApp({ projectId, credential: cert(account) }, 'jfc-chat-alert');
+}
+
+function activeAccount(profile) {
+  return profile?.status === 'active' && ['member', 'admin'].includes(profile.role);
+}
+
+async function notifyDevice(device, payload, vapidDetails) {
+  const { endpoint, keys } = device.data();
+  if (!supportedEndpoint(endpoint)) return;
+  try {
+    await webPush.sendNotification({ endpoint, keys }, payload, {
+      TTL: 300, timeout: 5000, vapidDetails
+    });
+  } catch (error) {
+    if (error.statusCode === 404 || error.statusCode === 410) {
+      await device.ref.delete({ lastUpdateTime: device.updateTime }).catch(() => {});
+    } else {
+      console.warn('Chat push delivery failed', error.statusCode || 'unknown');
+    }
+  }
+}
+
+module.exports = async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).end();
+  }
+  const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization || '');
+  if (!bearer) return res.status(401).end();
+
+  let body;
+  try {
+    body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+  } catch {
+    return res.status(400).end();
+  }
+  const { roomId, messageId } = body || {};
+  const roomRoles = directRooms.get(roomId);
+  if ((roomId !== 'family' && !roomRoles) ||
+      typeof messageId !== 'string' || !/^[A-Za-z0-9]{20}$/.test(messageId)) {
+    return res.status(400).end();
+  }
+
+  const vapidDetails = {
+    publicKey: process.env.VAPID_PUBLIC_KEY,
+    privateKey: process.env.VAPID_PRIVATE_KEY,
+    subject: process.env.VAPID_SUBJECT || 'mailto:family@javierconnect.app'
+  };
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON || !vapidDetails.publicKey || !vapidDetails.privateKey) {
+    return res.status(503).end();
+  }
+
+  let app;
+  try {
+    app = adminApp();
+  } catch {
+    console.error('Chat alert credentials are invalid');
+    return res.status(503).end();
+  }
+
+  let identity;
+  try {
+    identity = await getAuth(app).verifyIdToken(bearer[1]);
+  } catch {
+    return res.status(401).end();
+  }
+  if (identity.email_verified !== true) return res.status(403).end();
+
+  try {
+    const db = getFirestore(app);
+    const messageRef = db.collection('rooms').doc(roomId).collection('messages').doc(messageId);
+    const [profile, message] = await Promise.all([
+      db.collection('users').doc(identity.uid).get(),
+      messageRef.get()
+    ]);
+    const sender = profile.data();
+    const saved = message.data();
+    if (!activeAccount(sender) ||
+        (roomRoles && !roomRoles.includes(sender.familyRole) &&
+          !(sender.role === 'admin' && identity.email === adminEmail)) ||
+        saved?.senderId !== identity.uid) return res.status(403).end();
+
+    const savedAt = saved.createdAt?.toMillis?.();
+    if (saved.isCallLog || !savedAt || Date.now() - savedAt > maxAgeMs) return res.status(204).end();
+
+    const members = await db.collection('users').where('status', '==', 'active').get();
+    const eligible = members.docs.filter(member => {
+      const data = member.data();
+      return member.id !== identity.uid && activeAccount(data) &&
+        (!roomRoles || roomRoles.includes(data.familyRole));
+    });
+    const subscriptions = await Promise.all(eligible.map(member => member.ref.collection('chatPushDevices').get()));
+    const devices = subscriptions.flatMap(snapshot => snapshot.docs);
+    if (!devices.length) return res.status(204).end();
+
+    // Claim delivery once, even when multiple tabs retry the same saved message.
+    try {
+      await messageRef.collection('chatPushDispatch').doc('delivery').create({ claimedAt: new Date() });
+    } catch (error) {
+      if (error.code === 6 || error.code === 'already-exists') return res.status(204).end();
+      throw error;
+    }
+    const payload = JSON.stringify({
+      type: 'message',
+      title: 'Javier Family Connect',
+      body: 'You have a new family message.',
+      channel: roomId,
+      roomNotification: true
+    });
+    await Promise.all(devices.map(device => notifyDevice(device, payload, vapidDetails)));
+    return res.status(204).end();
+  } catch (error) {
+    console.error('Chat alert request failed', error.code || 'unknown');
+    return res.status(503).end();
+  }
+};
