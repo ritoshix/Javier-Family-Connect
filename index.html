@@ -352,6 +352,7 @@
         const credential = await createUserWithEmailAndPassword(auth, authEmail.value.trim(), authPassword.value);
         await updateProfile(credential.user, { displayName: name });
         await sendEmailVerification(credential.user);
+        localStorage.setItem('jfc_registration_profile', JSON.stringify({ displayName: name, familyRole: authRole.value }));
         showAuthNotice('Verification email sent. Verify your address, then return and sign in again.');
         await signOut(auth);
       } catch (error) { showAuthNotice(authErrorMessage(error), true); }
@@ -377,16 +378,19 @@
         let profileSnap = await getDoc(profileRef);
         if (!profileSnap.exists()) {
           const isInitialAdmin = firebaseUser.email.toLowerCase() === FAMILY_ADMIN_EMAIL.toLowerCase();
+          let registrationDraft = {};
+          try { registrationDraft = JSON.parse(localStorage.getItem('jfc_registration_profile') || '{}'); } catch (e) {}
           await setDoc(profileRef, {
             uid: firebaseUser.uid,
             email: firebaseUser.email,
-            displayName: firebaseUser.displayName || authName.value.trim() || firebaseUser.email.split('@')[0],
+            displayName: firebaseUser.displayName || registrationDraft.displayName || firebaseUser.email.split('@')[0],
             role: isInitialAdmin ? 'admin' : 'member',
             status: isInitialAdmin ? 'active' : 'pending',
-            familyRole: isInitialAdmin ? 'parent' : authRole.value,
+            familyRole: isInitialAdmin ? 'parent' : (registrationDraft.familyRole || 'relative'),
             createdAt: serverTimestamp()
           });
           profileSnap = await getDoc(profileRef);
+          localStorage.removeItem('jfc_registration_profile');
         }
         const profile = profileSnap.data();
         if (profile.status !== 'active') {
