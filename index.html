@@ -198,7 +198,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="25">1.1.0</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="26">1.1.1</span>
     </p>
   </footer>
 
@@ -274,6 +274,10 @@
     class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/70">
     <h2 id="appUpdateTitle" class="text-lg font-bold"></h2>
     <p id="appUpdateDetails" class="mt-2 text-sm leading-relaxed text-slate-600"></p>
+    <section id="appUpdateChanges" hidden class="mt-4">
+      <h3 class="text-sm font-semibold">What’s new</h3>
+      <ul id="appUpdateNotes" class="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600"></ul>
+    </section>
     <form method="dialog" class="mt-5 flex justify-end">
       <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white" autofocus>Close</button>
     </form>
@@ -284,6 +288,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
+      const releaseNotes = ["Chat notifications show who sent the message and a preview.", "Update notices now list what changed."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -298,12 +303,20 @@
         } catch {}
       }
 
-      function showUpdate(newVersion, label) {
+      function showUpdate(newVersion, label, notes = []) {
         shownVersion = newVersion;
         title.textContent = `New update · v${label}`;
         details.textContent = newVersion > version
           ? 'Close and reopen the app to load the update.'
           : 'The latest version is now loaded.';
+        const list = document.getElementById('appUpdateNotes');
+        const items = Array.isArray(notes) ? notes.filter(note => typeof note === 'string' && note.trim()).slice(0, 5) : [];
+        list.replaceChildren(...items.map(note => {
+          const item = document.createElement('li');
+          item.textContent = note;
+          return item;
+        }));
+        document.getElementById('appUpdateChanges').hidden = !items.length;
         if (!dialog.open) dialog.showModal();
       }
 
@@ -313,7 +326,7 @@
         const returningDevice = localStorage.getItem('jfc_presence_device');
         acknowledgedVersion = previousVersion || (returningDevice ? version - 1 : version);
       } catch {}
-      if (acknowledgedVersion < version) showUpdate(version, releaseLabel);
+      if (acknowledgedVersion < version) showUpdate(version, releaseLabel, releaseNotes);
       else rememberVersion(version);
 
       if (!('serviceWorker' in navigator)) return;
@@ -325,7 +338,7 @@
         if (event.source !== worker.controller || event.data?.type !== 'APP_VERSION' ||
             !Number.isSafeInteger(updated) || updated <= Math.max(shownVersion, acknowledgedVersion)) return;
         const label = event.data.release;
-        if (typeof label === 'string' && /^\d+\.\d+\.\d+$/.test(label)) showUpdate(updated, label);
+        if (typeof label === 'string' && /^\d+\.\d+\.\d+$/.test(label)) showUpdate(updated, label, event.data.notes);
       });
 
       document.addEventListener('visibilitychange', async () => {

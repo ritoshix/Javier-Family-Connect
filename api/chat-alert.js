@@ -123,9 +123,11 @@ module.exports = async (req, res) => {
     const preview = characters.length > maxPreviewLength
       ? characters.slice(0, maxPreviewLength - 1).join('') + '…'
       : text;
+    const name = typeof saved.senderName === 'string' ? saved.senderName.trim().replace(/\s+/g, ' ') : '';
+    const senderName = Array.from(name).slice(0, 60).join('');
     const payload = JSON.stringify({
       type: 'message',
-      title: 'Javier Family Connect',
+      title: senderName || 'Javier Family Connect',
       body: preview || 'You have a new family message.',
       channel: roomId,
       roomNotification: true

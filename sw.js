@@ -1,5 +1,6 @@
-const APP_BUILD = 25;
-const APP_RELEASE = '1.1.0';
+const APP_BUILD = 26;
+const APP_RELEASE = '1.1.1';
+const APP_NOTES = ["Chat notifications show who sent the message and a preview.", "Update notices now list what changed."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
@@ -34,7 +35,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'GET_APP_VERSION') {
-    event.source?.postMessage({ type: 'APP_VERSION', version: APP_BUILD, release: APP_RELEASE });
+    event.source?.postMessage({ type: 'APP_VERSION', version: APP_BUILD, release: APP_RELEASE, notes: APP_NOTES });
   }
 });
 
