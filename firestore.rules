@@ -33,7 +33,12 @@ service cloud.firestore {
         && (
           roomId == "family"
           || isAdmin()
-          || profile().familyRole == roomId
+          || (roomId == "dm_daughter_parent" && profile().familyRole in ["daughter", "parent"])
+          || (roomId == "dm_daughter_son" && profile().familyRole in ["daughter", "son"])
+          || (roomId == "dm_parent_son" && profile().familyRole in ["parent", "son"])
+          || (roomId == "dm_daughter_relative" && profile().familyRole in ["daughter", "relative"])
+          || (roomId == "dm_parent_relative" && profile().familyRole in ["parent", "relative"])
+          || (roomId == "dm_relative_son" && profile().familyRole in ["relative", "son"])
         );
     }
 
@@ -91,8 +96,14 @@ service cloud.firestore {
         && request.resource.data.text is string
         && request.resource.data.text.size() > 0
         && request.resource.data.text.size() <= 5000
+        && request.resource.data.senderName is string
+        && request.resource.data.senderName.size() <= 100
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 5000
         && request.resource.data.keys().hasOnly([
-          "senderId", "senderName", "text", "createdAt", "type"
+          "senderId", "senderName", "senderEmoji", "senderRole",
+          "text", "createdAt", "ts", "isCallLog"
         ]);
 
       allow update: if canAccessRoom(roomId)
