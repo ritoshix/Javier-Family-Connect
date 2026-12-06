@@ -1,4 +1,4 @@
-const CACHE_NAME = 'javier-connect-v14';
+const CACHE_NAME = 'javier-connect-v15';
 const ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,12 @@ self.addEventListener('activate', (event) => {
       .map(key => caches.delete(key)));
     await self.clients.claim();
   })());
+});
+
+self.addEventListener('message', event => {
+  if (event.data?.type === 'GET_APP_VERSION') {
+    event.source?.postMessage({ type: 'APP_VERSION', version: Number(CACHE_NAME.split('-v').at(-1)) });
+  }
 });
 
 self.addEventListener('fetch', (event) => {

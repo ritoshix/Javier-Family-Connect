@@ -195,6 +195,9 @@
         Send
       </button>
     </form>
+    <p id="appCredit" class="text-center text-[11px] text-slate-500">
+      All rights reserved · Made by Christian Javier · v<span id="appVersion">15</span>
+    </p>
   </footer>
 
   <!-- ACTIVE / INCOMING CALL OVERLAY -->
@@ -261,6 +264,73 @@
       <button id="closeInstallModalBottom" class="w-full py-3 rounded-2xl bg-indigo-600 text-white font-bold text-sm">Got It</button>
     </div>
   </div>
+
+  <dialog id="appUpdateDialog" aria-labelledby="appUpdateTitle" aria-describedby="appUpdateDetails"
+    class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/70">
+    <h2 id="appUpdateTitle" class="text-lg font-bold"></h2>
+    <p id="appUpdateDetails" class="mt-2 text-sm leading-relaxed text-slate-600"></p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button id="appUpdateReload" type="button" hidden class="rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold">Reload app</button>
+      <form method="dialog">
+        <button id="appUpdateDismiss" type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white" autofocus>Got it</button>
+      </form>
+    </div>
+  </dialog>
+
+  <script>
+    (() => {
+      const version = Number(document.getElementById('appVersion').textContent);
+      const dialog = document.getElementById('appUpdateDialog');
+      const title = document.getElementById('appUpdateTitle');
+      const details = document.getElementById('appUpdateDetails');
+      const reload = document.getElementById('appUpdateReload');
+      const dismiss = document.getElementById('appUpdateDismiss');
+      const seenKey = 'jfc_acknowledged_version';
+      let notice;
+      let offeredVersion = version;
+
+      function showUpdate(availableVersion) {
+        const ready = availableVersion > version;
+        notice = ready ? 'ready' : 'installed';
+        title.textContent = ready ? `Update v${availableVersion} ready` : `App updated to v${version}`;
+        details.textContent = ready
+          ? 'Reload to open the new version.'
+          : 'This release adds update notices and the version number in the footer. Private chats and read receipts are available in this version.';
+        reload.hidden = !ready;
+        dismiss.textContent = ready ? 'Later' : 'Got it';
+        if (!dialog.open) dialog.showModal();
+      }
+
+      dialog.addEventListener('close', () => {
+        if (notice !== 'installed') return;
+        try { localStorage.setItem(seenKey, String(version)); } catch {}
+      });
+      reload.addEventListener('click', () => location.reload());
+
+      let acknowledgedVersion;
+      try { acknowledgedVersion = localStorage.getItem(seenKey); } catch {}
+      if (acknowledgedVersion !== String(version)) showUpdate(version);
+
+      if (!('serviceWorker' in navigator)) return;
+      const worker = navigator.serviceWorker;
+      const askVersion = () => worker.controller?.postMessage({ type: 'GET_APP_VERSION' });
+      worker.addEventListener('controllerchange', askVersion);
+      worker.addEventListener('message', event => {
+        const updated = event.data?.version;
+        if (event.source !== worker.controller || event.data?.type !== 'APP_VERSION' ||
+            !Number.isSafeInteger(updated) || updated <= offeredVersion) return;
+        offeredVersion = updated;
+        showUpdate(updated);
+      });
+
+      document.addEventListener('visibilitychange', async () => {
+        if (document.visibilityState !== 'visible') return;
+        try { await (await worker.getRegistration())?.update(); } catch {}
+        askVersion();
+      });
+      askVersion();
+    })();
+  </script>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
