@@ -1,7 +1,8 @@
-const CACHE_NAME = 'javier-connect-v3';
+const CACHE_NAME = 'javier-connect-v4';
 const ASSETS = [
   './',
   './index.html',
+  './firebase-config.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png'
