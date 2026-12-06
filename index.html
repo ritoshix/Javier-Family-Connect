@@ -1037,17 +1037,25 @@
       try {
         await writeFirestoreMessage(msg);
       } catch (error) {
-        console.error('Firestore message send failed:', error);
-        const retryable = ['unavailable', 'deadline-exceeded', 'network-request-failed'].includes(error.code);
+        const errorCode = error?.code || 'unknown';
+        const errorDetail = error?.message || 'No additional error details were provided.';
+        console.error('Firestore message send failed:', {
+          code: errorCode,
+          message: errorDetail,
+          room: msg.channel,
+          uid: auth.currentUser?.uid || null,
+          senderRole: currentUser?.role || null
+        });
+        const retryable = ['unavailable', 'deadline-exceeded', 'network-request-failed'].includes(errorCode);
         if (retryable) {
           queueOutbox(msg);
         }
         const list = document.getElementById('messageList');
         const notice = document.createElement('div');
-        notice.className = 'mx-auto rounded-xl px-3 py-2 text-xs ' + (retryable ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700');
-        notice.textContent = retryable
-          ? 'Message queued. It will send when the connection is restored.'
-          : 'Message was not sent. Check your account access and try again.';
+        notice.className = 'mx-auto max-w-full rounded-xl px-3 py-2 text-xs break-words ' + (retryable ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700');
+        notice.textContent = (retryable
+          ? 'Message queued, but not yet saved. '
+          : 'Message was not saved. ') + 'Firebase error: ' + errorCode + ' — ' + errorDetail;
         list.appendChild(notice);
       }
     }
