@@ -17,3 +17,22 @@ A private family messaging, voice, and video calling Progressive Web App (`Javie
    npx web-push generate-vapid-keys --json
    ```
 3. Add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` (`mailto:you@example.com`) in **Vercel Project Settings → Environment Variables** (plus optional `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` for persistent storage across cold starts) and redeploy.
+
+
+## Firebase Authentication (initial integration)
+
+The app now uses Firebase Email/Password Authentication as its sign-in gate.
+- Verified email addresses are required.
+- The designated initial administrator is `christianmjavier@gmail.com`.
+- The initial administrator profile is created with `role: admin` and `status: active` after email verification.
+- Other newly registered accounts are created as `role: member`, `status: pending`, and must be approved by the administrator.
+- The administrator sees a pending-account approval panel after signing in.
+
+### Firebase deployment steps
+1. In Firebase Console, open **Authentication → Sign-in method** and enable **Email/Password**.
+2. Open **Firestore Database → Rules**.
+3. Copy the contents of `firestore.rules` from this repository into the Rules editor and click **Publish**.
+4. Confirm the Firestore database is the `(default)` database in `asia-southeast1`.
+5. Open the deployed app, create/sign in to `christianmjavier@gmail.com`, verify the email, then sign in again to bootstrap the admin profile.
+
+Important: this commit adds the Firebase account gate and admin approval UI. The legacy message/presence/call API is still present and has not yet been migrated to authenticated Firestore operations; do not treat the messaging/calling backend as fully secured until that migration is completed. The existing Vercel push endpoint still needs Firebase ID-token verification before it can be used for private family notifications.
