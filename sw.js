@@ -1,5 +1,5 @@
 const APP_BUILD = 27;
-const APP_RELEASE = '1.2.0';
+const APP_RELEASE = '1.2.1';
 const APP_NOTES = ["Family Room calls now support up to four people.", "Use the active-call banner to join or rejoin.", "New in-app sounds distinguish messages and calls."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [

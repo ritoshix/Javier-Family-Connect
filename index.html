@@ -175,19 +175,19 @@
 
   <!-- QUICK ACTION BAR + MESSAGE INPUT -->
   <footer class="safe-bottom bg-white border-t border-slate-200 p-3 shrink-0 space-y-2">
-    <div class="flex items-center justify-between px-1">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-1">
       <div class="flex items-center gap-2 min-w-0">
         <span id="activeChannelLabel" class="text-xs font-semibold text-slate-700 truncate">Family Room</span>
         <span id="activeChannelPresence" class="text-[11px] text-emerald-600 font-medium truncate"></span>
         <span id="outboxBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Queued offline</span>
       </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <button id="startVoiceCallBtn"
-          class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold transition">
+      <div id="familyCallActions" class="grid w-full grid-cols-2 gap-2 sm:w-auto">
+        <button type="button" id="startVoiceCallBtn"
+          class="flex min-w-0 items-center justify-center gap-1.5 px-2 py-2 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold transition">
           <span>📞</span><span>Voice Call</span>
         </button>
-        <button id="startVideoCallBtn"
-          class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition">
+        <button type="button" id="startVideoCallBtn"
+          class="flex min-w-0 items-center justify-center gap-1.5 px-2 py-2 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition">
           <span>📹</span><span>Video Call</span>
         </button>
       </div>
@@ -203,7 +203,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="27">1.2.0</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="28">1.2.1</span>
     </p>
   </footer>
 
@@ -280,7 +280,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Family Room calls now support up to four people.", "Use the active-call banner to join or rejoin.", "New in-app sounds distinguish messages and calls."];
+      const releaseNotes = ["Voice Call and Video Call now have separate, full-width controls on small screens.", "The app explains when an active voice call or camera permissions prevent starting a video call."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -1006,8 +1006,7 @@
       document.getElementById('activeChannelLabel').textContent = peerId
         ? (peer?.displayName || 'Private chat') : (channel?.label || 'Family Room');
       document.getElementById('messageForm').classList.toggle('hidden', archived || peerUnavailable);
-      document.getElementById('startVoiceCallBtn').classList.toggle('hidden', activeChannel !== 'family');
-      document.getElementById('startVideoCallBtn').classList.toggle('hidden', activeChannel !== 'family');
+      document.getElementById('familyCallActions').classList.toggle('hidden', activeChannel !== 'family');
       document.getElementById('activeChannelPresence').textContent =
         archived ? 'Read-only history' : peerUnavailable ? 'Member unavailable' : peerId ? 'Private chat' :
         presenceStatus === 'ready' && navigator.onLine ? `• ${online} online now` : '';

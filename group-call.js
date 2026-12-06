@@ -293,7 +293,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     get('activeCallControls').classList.remove('hidden');
     get('minimizeCallBtn').classList.remove('hidden');
     overlay.classList.remove('hidden');
-    status.textContent = 'Opening microphone…';
+    status.textContent = call.videoMode ? 'Opening camera and microphone…' : 'Opening microphone…';
     microphone.textContent = '🎙️';
     camera.textContent = '📷';
     microphone.classList.remove('bg-rose-600');
@@ -351,7 +351,10 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
       if (local !== call) return;
       closeLocal();
       showBanner(error.name === 'NotAllowedError'
-        ? 'Allow microphone access to join the call.' : 'Could not open the call. Check your connection.');
+        ? (call.videoMode ? 'Allow camera and microphone access to join the video call.'
+          : 'Allow microphone access to join the call.')
+        : error.name === 'NotFoundError' && call.videoMode ? 'No camera or microphone was found.'
+          : 'Could not open the call. Check your connection.');
     }
   }
 
@@ -359,7 +362,14 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     if (liveRoom()) join(liveRoom().videoMode);
   });
   get('startVoiceCallBtn').addEventListener('click', () => join(false));
-  get('startVideoCallBtn').addEventListener('click', () => join(true));
+  get('startVideoCallBtn').addEventListener('click', () => {
+    const current = liveRoom();
+    if ((local && !local.videoMode) || (current && !current.videoMode)) {
+      showBanner('A voice call is active. Start a video call after it ends.');
+      return;
+    }
+    join(true, current);
+  });
   get('acceptCallBtn').addEventListener('click', () => {
     if (incomingId === liveRoom()?.callId) join(room.videoMode);
   });
