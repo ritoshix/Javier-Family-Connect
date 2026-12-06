@@ -1,5 +1,5 @@
-const APP_BUILD = 24;
-const APP_RELEASE = '1.0.6';
+const APP_BUILD = 25;
+const APP_RELEASE = '1.1.0';
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

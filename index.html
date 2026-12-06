@@ -198,7 +198,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="24">1.0.6</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="25">1.1.0</span>
     </p>
   </footer>
 
@@ -216,6 +216,7 @@
     <!-- Video Stage -->
     <div class="relative flex-1 my-4 rounded-3xl overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center">
       <video id="remoteVideo" autoplay playsinline class="w-full h-full object-cover hidden"></video>
+      <audio id="remoteAudio" autoplay></audio>
       <div id="audioAvatarStage" class="flex flex-col items-center justify-center text-center p-6">
         <div class="relative flex items-center justify-center">
           <span class="pulse-ring absolute w-28 h-28 rounded-full bg-indigo-500/40"></span>
@@ -223,6 +224,8 @@
         </div>
         <p class="mt-4 text-sm text-slate-300">Javier Family Private Channel • Screen Awake</p>
       </div>
+
+      <button id="playCallAudio" type="button" class="hidden absolute bottom-4 left-4 rounded-xl bg-white px-4 py-2 text-sm font-semibold text-slate-900">Play call audio</button>
 
       <!-- Local PiP Camera -->
       <video id="localVideo" autoplay muted playsinline
@@ -489,7 +492,7 @@
       localVideo.srcObject = null;
       lastHandledCallId = null;
       latestCallSignal = null;
-      localCall = null;
+      if (localCall) endCall(false, false);
       clearTimeout(ringTimeout);
       document.getElementById('badgeName').textContent = 'Account';
       document.getElementById('badgeEmoji').textContent = '👤';
@@ -1501,7 +1504,21 @@
         { includeMetadataChanges: true }, snapshot => {
           if (currentUser?.uid !== uid || snapshot.metadata.fromCache) return;
           latestCallSignal = snapshot.data() || null;
-          if (localCall?.incoming && latestCallSignal?.callId !== localCall.id) endCall(false);
+          const call = localCall;
+          if (call && !call.failed && (call.incoming || call.signalReady) &&
+              latestCallSignal?.callId !== call.id) endCall(false, false);
+          if (localCall?.incoming && !localCall.accepted && latestCallSignal?.answered) endCall(false, false);
+          if (localCall === call && call && !call.failed && latestCallSignal?.callId === call.id && latestCallSignal.answered) {
+            clearTimeout(ringTimeout);
+            clearTimeout(call.expiryTimeout);
+            call.expiryTimeout = setTimeout(() => {
+              if (localCall === call) endCall();
+            }, Math.max(0, latestCallSignal.expiresAt - Date.now()));
+            if (!call.connectedAt) {
+              callStatus.textContent = 'Connecting…';
+              call.connectTimeout ||= setTimeout(() => showCallFailure(call, 'Connection timed out. Try another network.'), 25_000);
+            }
+          }
           maybeShowIncomingCall();
         }, error => console.warn('Call signal unavailable:', error.code));
     }
@@ -1510,18 +1527,18 @@
       const call = latestCallSignal;
       if (!currentUser || !call?.from || call.from.id === currentUser.uid ||
           lastHandledCallId === call.callId || document.visibilityState !== 'visible' ||
-          Date.now() >= call.expiresAt || localCall) return;
+          call.answered || Date.now() >= call.expiresAt || localCall) return;
       lastHandledCallId = call.callId;
       showIncomingCall(call);
     }
 
-    async function requestCallSignal(user, action, call, videoMode) {
+    async function requestCallSignal(user, action, data = {}) {
       const token = await user.getIdToken();
       if (auth.currentUser?.uid !== user.uid) return null;
       return fetch('./api/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action, callId: call.id, videoMode })
+        body: JSON.stringify({ action, ...data })
       });
     }
 
@@ -1544,18 +1561,29 @@
     let micMuted = false;
     let camOff = false;
     let callTimerInterval = null;
-    let callSeconds = 0;
     let localCall = null;
     let latestCallSignal = null;
     let ringTimeout;
 
     const callOverlay = document.getElementById('callOverlay');
     const localVideo = document.getElementById('localVideo');
+    const remoteVideo = document.getElementById('remoteVideo');
+    const remoteAudio = document.getElementById('remoteAudio');
+    const playCallAudio = document.getElementById('playCallAudio');
+    const callStatus = document.getElementById('callStatusText');
+    const audioAvatarStage = document.getElementById('audioAvatarStage');
+
+    playCallAudio.addEventListener('click', () => {
+      const player = isVideoCall ? remoteVideo : remoteAudio;
+      player.play().then(() => playCallAudio.classList.add('hidden')).catch(() => {});
+    });
 
     async function requestScreenWakeLock() {
       try {
         if ('wakeLock' in navigator) {
-          wakeLock = await navigator.wakeLock.request('screen');
+          const lock = await navigator.wakeLock.request('screen');
+          if (localCall) wakeLock = lock;
+          else await lock.release();
         }
       } catch (e) {}
     }
@@ -1568,7 +1596,8 @@
     }
 
     function showIncomingCall(callData) {
-      localCall = { id: callData.callId, incoming: true };
+      localCall = { id: callData.callId, incoming: true, user: auth.currentUser,
+        sessionId: crypto.randomUUID() };
       const call = localCall;
       clearTimeout(ringTimeout);
       ringTimeout = setTimeout(() => {
@@ -1585,105 +1614,282 @@
       requestScreenWakeLock();
     }
 
+    function waitForIceGathering(peer) {
+      if (peer.iceGatheringState === 'complete') return Promise.resolve();
+      return new Promise(resolve => {
+        const complete = () => {
+          clearTimeout(timeout);
+          peer.removeEventListener('icegatheringstatechange', check);
+          resolve();
+        };
+        const check = () => {
+          if (peer.iceGatheringState === 'complete') complete();
+        };
+        const timeout = setTimeout(complete, 8_000);
+        peer.addEventListener('icegatheringstatechange', check);
+      });
+    }
+
+    async function gatherDescription(peer) {
+      await waitForIceGathering(peer);
+      const sdp = peer.localDescription?.sdp;
+      if (!sdp || !/^a=candidate:/m.test(sdp)) {
+        throw new DOMException('No WebRTC route discovered', 'NetworkError');
+      }
+      return sdp;
+    }
+
+    async function openPeer(call, videoMode, mediaPromise) {
+      const [iceResponse, stream] = await Promise.all([
+        requestCallSignal(call.user, 'iceConfig'),
+        mediaPromise
+      ]);
+      if (localCall !== call || !stream) return null;
+      if (!iceResponse?.ok) throw new Error('Could not load call settings');
+      const { iceServers } = await iceResponse.json();
+      if (localCall !== call) return null;
+      const peer = new RTCPeerConnection({ iceServers });
+      call.peer = peer;
+      stream.getTracks().forEach(track => peer.addTrack(track, stream));
+
+      const remote = new MediaStream();
+      peer.addEventListener('track', event => {
+        if (localCall !== call) return;
+        if (!remote.getTracks().includes(event.track)) remote.addTrack(event.track);
+        const player = videoMode ? remoteVideo : remoteAudio;
+        player.srcObject = remote;
+        if (videoMode && event.track.kind === 'video') {
+          remoteVideo.classList.remove('hidden');
+          audioAvatarStage.classList.add('hidden');
+        }
+        player.play().catch(() => {
+          if (localCall === call) playCallAudio.classList.remove('hidden');
+        });
+      });
+
+      peer.addEventListener('connectionstatechange', () => {
+        if (localCall !== call) return;
+        const state = peer.connectionState;
+        if (state === 'connected') {
+          clearTimeout(call.connectTimeout);
+          clearTimeout(call.disconnectTimeout);
+          call.disconnectTimeout = null;
+          callStatus.textContent = 'Connected';
+          if (call.connectedAt) return;
+          call.connectedAt = Date.now();
+          call.renewTimer = setInterval(() => renewActiveCall(call), 30_000);
+          clearInterval(callTimerInterval);
+          callTimerInterval = setInterval(() => {
+            const elapsed = Math.floor((Date.now() - call.connectedAt) / 1000);
+            document.getElementById('callTimer').textContent = formatCallDuration(elapsed);
+          }, 1000);
+        } else if (state === 'disconnected') {
+          callStatus.textContent = 'Reconnecting…';
+          call.disconnectTimeout ||= setTimeout(() => showCallFailure(call, 'Connection lost. Start a new call to try again.'), 20_000);
+        } else if (state === 'failed') {
+          showCallFailure(call, 'Could not connect. Try another network.');
+        }
+      });
+      return peer;
+    }
+
+    async function renewActiveCall(call) {
+      if (localCall !== call || call.failed || call.renewing ||
+          call.peer.connectionState !== 'connected') return;
+      call.renewing = true;
+      try {
+        await requestCallSignal(call.user, 'renewCall', { callId: call.id });
+      } catch {
+        // A transient failure can recover before the signaling lease expires.
+      } finally {
+        call.renewing = false;
+      }
+    }
+
+    function formatCallDuration(totalSeconds) {
+      const mins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+      const secs = String(totalSeconds % 60).padStart(2, '0');
+      return `${mins}:${secs}`;
+    }
+
+    function watchCallAnswer(call) {
+      call.unsubscribeAnswer = onSnapshot(doc(db, 'callMedia', 'family'), async snapshot => {
+        const media = snapshot.data();
+        if (localCall !== call || media?.callId !== call.id || !media.answer || call.applyingAnswer) return;
+        call.applyingAnswer = true;
+        clearTimeout(ringTimeout);
+        try {
+          callStatus.textContent = 'Connecting…';
+          call.connectTimeout ||= setTimeout(() => showCallFailure(call, 'Connection timed out. Try another network.'), 25_000);
+          await call.peer.setRemoteDescription({ type: 'answer', sdp: media.answer });
+        } catch {
+          showCallFailure(call, 'Could not connect to the other phone.');
+        }
+      }, () => {
+        if (localCall === call && latestCallSignal?.callId === call.id) {
+          showCallFailure(call, 'Could not read the call connection.');
+        }
+      });
+    }
+
     async function startCall(videoMode, accepting = false) {
-      if (!currentUser || activeChannel !== 'family') return;
+      if (!currentUser || activeChannel !== 'family' || auth.currentUser?.uid !== currentUser.uid) return;
       let call = localCall;
       if (accepting) {
         if (!call?.incoming || call.accepted || latestCallSignal?.callId !== call.id ||
-            Date.now() >= latestCallSignal.expiresAt) return;
+            latestCallSignal.answered || Date.now() >= latestCallSignal.expiresAt) return;
         call.accepted = true;
         clearTimeout(ringTimeout);
       } else {
-        if (call || !auth.currentUser || auth.currentUser.uid !== currentUser.uid) return;
+        if (call) return;
         call = { id: 'call_' + crypto.randomUUID(), user: auth.currentUser };
         localCall = call;
-        call.start = requestCallSignal(call.user, 'startCall', call, videoMode).catch(() => null);
+        document.getElementById('callPeerTitle').textContent = 'Family Room';
+        document.getElementById('callAvatarEmoji').textContent = '🏠';
       }
+
       isVideoCall = videoMode;
       micMuted = false;
       camOff = false;
-      callSeconds = 0;
-
-      const ch = CHANNELS.find((c) => c.id === activeChannel) || CHANNELS[0];
-
+      const micButton = document.getElementById('toggleMicBtn');
+      const cameraButton = document.getElementById('toggleCamBtn');
+      const flipButton = document.getElementById('flipCamBtn');
+      micButton.textContent = '🎙️';
+      cameraButton.textContent = '📷';
+      micButton.classList.remove('bg-rose-600');
+      cameraButton.classList.remove('bg-rose-600');
+      cameraButton.classList.toggle('hidden', !videoMode);
+      flipButton.classList.toggle('hidden', !videoMode);
       document.getElementById('callModeBadge').textContent = videoMode ? '📹 Video Call' : '📞 Voice Call';
-      document.getElementById('callPeerTitle').textContent = ch.label;
-      document.getElementById('callAvatarEmoji').textContent = ch.emoji;
-      document.getElementById('callStatusText').textContent = accepting ? 'Local preview' : 'Sending call alert…';
+      callStatus.textContent = 'Opening microphone…';
       document.getElementById('callTimer').textContent = '00:00';
       document.getElementById('incomingCallControls').classList.add('hidden');
       document.getElementById('activeCallControls').classList.remove('hidden');
-
       callOverlay.classList.remove('hidden');
       requestScreenWakeLock();
-      if (call.start) {
-        call.start.then(response => {
-          if (localCall !== call) return;
-          document.getElementById('callStatusText').textContent = response?.ok
-            ? 'Call alert sent · Local preview'
-            : response?.status === 409 ? 'Another family call is ringing' : 'Could not send the call alert';
-          if (response?.ok) postMessage(videoMode ? '📹 Started a video call' : '📞 Started a voice call', true);
-        });
-      }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: videoMode ? { facingMode } : false
+        const media = navigator.mediaDevices.getUserMedia({
+          audio: true, video: videoMode ? { facingMode } : false
+        }).then(stream => {
+          if (localCall !== call || call.failed) {
+            stream.getTracks().forEach(track => track.stop());
+            return null;
+          }
+          localStream = stream;
+          stream.getAudioTracks().forEach(track => { track.enabled = !micMuted; });
+          stream.getVideoTracks().forEach(track => { track.enabled = !camOff; });
+          if (videoMode) {
+            localVideo.srcObject = stream;
+            localVideo.classList.remove('hidden');
+          }
+          return stream;
         });
-        if (localCall !== call) {
-          stream.getTracks().forEach(track => track.stop());
+
+        const peer = await openPeer(call, videoMode, media);
+        if (!peer || localCall !== call) return;
+        const callId = call.id;
+
+        if (accepting) {
+          callStatus.textContent = 'Connecting…';
+          call.signalRequest = requestCallSignal(call.user, 'joinCall', { callId, sessionId: call.sessionId });
+          const joined = await call.signalRequest;
+          if (localCall !== call) return;
+          if (!joined?.ok) {
+            showCallFailure(call, joined?.status === 409 ? 'Someone else answered the call.' : 'This call is no longer available.');
+            return;
+          }
+          call.signalReady = true;
+          const { offer } = await joined.json();
+          await peer.setRemoteDescription({ type: 'offer', sdp: offer });
+          await peer.setLocalDescription(await peer.createAnswer());
+          const answer = await gatherDescription(peer);
+          if (localCall !== call) return;
+          call.connectTimeout ||= setTimeout(() => showCallFailure(call, 'Connection timed out. Try another network.'), 25_000);
+          const answered = await requestCallSignal(call.user, 'answerCall',
+            { callId, sessionId: call.sessionId, sdp: answer });
+          if (!answered?.ok) showCallFailure(call, 'Could not finish answering the call.');
           return;
         }
-        localStream = stream;
-        if (videoMode) {
-          localVideo.srcObject = localStream;
-          localVideo.classList.remove('hidden');
-        } else {
-          localVideo.classList.add('hidden');
-        }
-      } catch (err) {
-        if (localCall !== call) return;
-        localVideo.classList.add('hidden');
-        if (accepting) document.getElementById('callStatusText').textContent = 'Camera or microphone unavailable';
-      }
 
-      clearInterval(callTimerInterval);
-      callTimerInterval = setInterval(() => {
-        callSeconds++;
-        const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
-        const secs = String(callSeconds % 60).padStart(2, '0');
-        document.getElementById('callTimer').textContent = `${mins}:${secs}`;
-      }, 1000);
+        await peer.setLocalDescription(await peer.createOffer());
+        const offer = await gatherDescription(peer);
+        if (localCall !== call) return;
+        callStatus.textContent = 'Sending call alert…';
+        call.signalRequest = requestCallSignal(call.user, 'startCall',
+          { callId, videoMode, sdp: offer });
+        const started = await call.signalRequest;
+        if (localCall !== call) return;
+        if (!started?.ok) {
+          showCallFailure(call, started?.status === 409 ? 'Another family call is active.' : 'Could not send the call alert.');
+          return;
+        }
+        call.signalReady = true;
+        callStatus.textContent = 'Ringing…';
+        watchCallAnswer(call);
+        if (latestCallSignal?.callId !== call.id || !latestCallSignal.answered) {
+          ringTimeout = setTimeout(() => showCallFailure(call, 'No answer.'), 45_000);
+        }
+        postMessage(videoMode ? '📹 Started a video call' : '📞 Started a voice call', true);
+      } catch (error) {
+        if (localCall !== call) return;
+        const denied = error.name === 'NotAllowedError' || error.name === 'NotFoundError';
+        const message = denied ? 'Allow microphone and camera access to make a call.'
+          : error.name === 'NetworkError' ? 'No call route found. Try another network.'
+          : 'Could not start the call.';
+        showCallFailure(call, message);
+      }
     }
 
-    function endCall(log = true) {
+    function clearCallMedia(call) {
+      clearTimeout(ringTimeout);
+      clearTimeout(call?.connectTimeout);
+      clearTimeout(call?.expiryTimeout);
+      clearTimeout(call?.disconnectTimeout);
+      clearInterval(call?.renewTimer);
+      clearInterval(callTimerInterval);
+      call?.unsubscribeAnswer?.();
+      call?.peer?.close();
+      releaseScreenWakeLock();
+      localStream?.getTracks().forEach(track => track.stop());
+      localStream = null;
+      localVideo.srcObject = null;
+      remoteVideo.srcObject = null;
+      remoteAudio.srcObject = null;
+      localVideo.classList.add('hidden');
+      remoteVideo.classList.add('hidden');
+      playCallAudio.classList.add('hidden');
+      audioAvatarStage.classList.remove('hidden');
+    }
+
+    function releaseCallSignal(call) {
+      if (!call?.signalRequest || call.signalReleased) return;
+      call.signalReleased = true;
+      call.signalRequest.then(response => {
+        if (response?.ok) return requestCallSignal(call.user, 'endCall', { callId: call.id });
+      }).catch(() => {});
+    }
+
+    function showCallFailure(call, message) {
+      if (localCall !== call || call.failed) return;
+      call.failed = true;
+      clearCallMedia(call);
+      releaseCallSignal(call);
+      callStatus.textContent = message;
+    }
+
+    function endCall(log = true, notifyServer = true) {
       const call = localCall;
       localCall = null;
-      clearTimeout(ringTimeout);
-      clearInterval(callTimerInterval);
-      releaseScreenWakeLock();
-      if (localStream) {
-        localStream.getTracks().forEach((t) => t.stop());
-        localStream = null;
-      }
-      localVideo.srcObject = null;
-      localVideo.classList.add('hidden');
+      clearCallMedia(call);
       callOverlay.classList.add('hidden');
       scheduleReadReceipt();
+      if (notifyServer) releaseCallSignal(call);
 
-      if (call?.start) {
-        call.start.then(response => {
-          if (response?.ok) return requestCallSignal(call.user, 'endCall', call);
-        }).catch(() => {});
+      if (log && call?.connectedAt) {
+        const elapsed = Math.floor((Date.now() - call.connectedAt) / 1000);
+        postMessage(`Call ended (${formatCallDuration(elapsed)})`, true);
       }
-
-      if (log && callSeconds > 0) {
-        const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
-        const secs = String(callSeconds % 60).padStart(2, '0');
-        postMessage(`Call ended (${mins}:${secs})`, true);
-      }
-      callSeconds = 0;
     }
 
     document.getElementById('startVoiceCallBtn').addEventListener('click', () => startCall(false));
@@ -1710,14 +1916,37 @@
       e.currentTarget.classList.toggle('bg-rose-600', camOff);
     });
 
-    document.getElementById('flipCamBtn').addEventListener('click', async () => {
-      if (!isVideoCall || !localStream) return;
-      facingMode = facingMode === 'user' ? 'environment' : 'user';
-      localStream.getTracks().forEach((t) => t.stop());
+    document.getElementById('flipCamBtn').addEventListener('click', async event => {
+      const call = localCall;
+      const stream = localStream;
+      const oldTrack = stream?.getVideoTracks()[0];
+      const sender = call?.peer?.getSenders().find(item => item.track === oldTrack);
+      if (!isVideoCall || !sender || !oldTrack) return;
+
+      const button = event.currentTarget;
+      button.disabled = true;
+      const nextMode = facingMode === 'user' ? 'environment' : 'user';
+      let replacement;
       try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode } });
-        localVideo.srcObject = localStream;
-      } catch (e) {}
+        replacement = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nextMode } });
+        if (localCall !== call || !localStream || localStream !== stream) return;
+        const track = replacement.getVideoTracks()[0];
+        if (!track) return;
+        track.enabled = !camOff;
+        await sender.replaceTrack(track);
+        if (localCall !== call || localStream !== stream) return;
+        stream.removeTrack(oldTrack);
+        oldTrack.stop();
+        stream.addTrack(track);
+        localVideo.srcObject = stream;
+        facingMode = nextMode;
+        replacement = null;
+      } catch (error) {
+        console.warn('Could not switch camera:', error.name);
+      } finally {
+        replacement?.getTracks().forEach(track => track.stop());
+        button.disabled = false;
+      }
     });
 
     const params = new URLSearchParams(location.search);

@@ -258,6 +258,14 @@ service cloud.firestore {
       allow get: if isActiveMember();
     }
 
+    // SDP contains network candidates. Only the two call participants may read it.
+    match /callMedia/family {
+      allow get: if isActiveMember()
+        && resource.data.validUntil > request.time
+        && (resource.data.callerId == request.auth.uid ||
+          resource.data.get("calleeId", "") == request.auth.uid);
+    }
+
     match /calls/{callId} {
       allow read: if isActiveMember()
         && request.auth.uid in resource.data.participantIds;
