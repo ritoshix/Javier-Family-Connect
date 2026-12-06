@@ -196,7 +196,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion">17</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="18">1.0.0</span>
     </p>
   </footer>
 
@@ -276,7 +276,9 @@
 
   <script>
     (() => {
-      const version = Number(document.getElementById('appVersion').textContent);
+      const release = document.getElementById('appVersion');
+      const version = Number(release.dataset.build);
+      const releaseLabel = release.textContent;
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -291,9 +293,9 @@
         } catch {}
       }
 
-      function showUpdate(newVersion) {
+      function showUpdate(newVersion, label) {
         shownVersion = newVersion;
-        title.textContent = `New update · v${newVersion}`;
+        title.textContent = `New update · v${label}`;
         details.textContent = newVersion > version
           ? 'Close and reopen the app to load the update.'
           : 'The latest version is now loaded.';
@@ -306,7 +308,7 @@
         const returningDevice = localStorage.getItem('jfc_presence_device');
         acknowledgedVersion = previousVersion || (returningDevice ? version - 1 : version);
       } catch {}
-      if (acknowledgedVersion < version) showUpdate(version);
+      if (acknowledgedVersion < version) showUpdate(version, releaseLabel);
       else rememberVersion(version);
 
       if (!('serviceWorker' in navigator)) return;
@@ -317,7 +319,8 @@
         const updated = event.data?.version;
         if (event.source !== worker.controller || event.data?.type !== 'APP_VERSION' ||
             !Number.isSafeInteger(updated) || updated <= Math.max(shownVersion, acknowledgedVersion)) return;
-        showUpdate(updated);
+        const label = event.data.release;
+        if (typeof label === 'string' && /^\d+\.\d+\.\d+$/.test(label)) showUpdate(updated, label);
       });
 
       document.addEventListener('visibilitychange', async () => {

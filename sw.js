@@ -1,4 +1,6 @@
-const CACHE_NAME = 'javier-connect-v17';
+const APP_BUILD = 18;
+const APP_RELEASE = '1.0.0';
+const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
   './index.html',
@@ -32,7 +34,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'GET_APP_VERSION') {
-    event.source?.postMessage({ type: 'APP_VERSION', version: Number(CACHE_NAME.split('-v').at(-1)) });
+    event.source?.postMessage({ type: 'APP_VERSION', version: APP_BUILD, release: APP_RELEASE });
   }
 });
 
