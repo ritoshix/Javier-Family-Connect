@@ -4,11 +4,8 @@ const { getFirestore } = require('firebase-admin/firestore');
 const webPush = require('web-push');
 
 const projectId = 'javier-family-connect';
-const adminEmail = 'christianmjavier@gmail.com';
 const maxAgeMs = 300_000;
-const roles = ['daughter', 'parent', 'relative', 'son'];
-const directRooms = new Map(roles.flatMap((first, index) =>
-  roles.slice(index + 1).map(second => [`dm_${first}_${second}`, [first, second]])));
+const privateRoomPattern = /^private~([A-Za-z0-9_-]{1,128})~([A-Za-z0-9_-]{1,128})$/;
 const pushHosts = new Set([
   'fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'
 ]);
@@ -85,8 +82,9 @@ module.exports = async (req, res) => {
     return res.status(400).end();
   }
   const { roomId, messageId } = body || {};
-  const roomRoles = directRooms.get(roomId);
-  if ((roomId !== 'family' && !roomRoles) ||
+  const pair = typeof roomId === 'string' && privateRoomPattern.exec(roomId);
+  const participants = pair && pair[1] !== pair[2] ? pair.slice(1) : null;
+  if ((roomId !== 'family' && !participants) ||
       typeof messageId !== 'string' || !/^[A-Za-z0-9]{20}$/.test(messageId)) {
     return res.status(400).end();
   }
@@ -121,7 +119,9 @@ module.exports = async (req, res) => {
   } catch {
     return res.status(401).end();
   }
-  if (identity.email_verified !== true) return res.status(403).end();
+  if (identity.email_verified !== true || (participants && !participants.includes(identity.uid))) {
+    return res.status(403).end();
+  }
 
   try {
     const db = getFirestore(app);
@@ -133,19 +133,16 @@ module.exports = async (req, res) => {
     const sender = profile.data();
     const saved = message.data();
     if (!activeAccount(sender) ||
-        (roomRoles && !roomRoles.includes(sender.familyRole) &&
-          !(sender.role === 'admin' && identity.email === adminEmail)) ||
         saved?.senderId !== identity.uid) return res.status(403).end();
 
     const savedAt = saved.createdAt?.toMillis?.();
     if (saved.isCallLog || !savedAt || Date.now() - savedAt > maxAgeMs) return res.status(204).end();
 
-    const members = await db.collection('users').where('status', '==', 'active').get();
-    const eligible = members.docs.filter(member => {
-      const data = member.data();
-      return member.id !== identity.uid && activeAccount(data) &&
-        (!roomRoles || roomRoles.includes(data.familyRole));
-    });
+    const users = db.collection('users');
+    const candidates = participants
+      ? [await users.doc(participants.find(uid => uid !== identity.uid)).get()]
+      : (await users.where('status', '==', 'active').get()).docs;
+    const eligible = candidates.filter(member => member.id !== identity.uid && activeAccount(member.data()));
     const subscriptions = await Promise.all(eligible.map(member => member.ref.collection('chatPushDevices').get()));
     const devices = subscriptions.flatMap(snapshot => snapshot.docs);
     if (!devices.length) return res.status(204).end();

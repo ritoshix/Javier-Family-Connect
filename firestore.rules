@@ -28,18 +28,39 @@ service cloud.firestore {
         && profile().role in ["admin", "member"];
     }
 
+    function isPrivateRoom(roomId) {
+      return roomId.matches("^private~[A-Za-z0-9_-]{1,128}~[A-Za-z0-9_-]{1,128}$");
+    }
+
+    function canAccessPrivateRoom(roomId) {
+      let parts = roomId.split("~");
+      return parts[1] != parts[2] && request.auth.uid in [parts[1], parts[2]];
+    }
+
+    function otherParticipantIsActive(roomId) {
+      let parts = roomId.split("~");
+      let otherUid = parts[1] == request.auth.uid ? parts[2] : parts[1];
+      let otherUser = /databases/$(database)/documents/users/$(otherUid);
+      return exists(otherUser) && activeProfile(get(otherUser).data);
+    }
+
     function canAccessRoom(roomId) {
-      return isActiveMember()
-        && (
-          roomId == "family"
-          || isAdmin()
-          || (roomId == "dm_daughter_parent" && profile().familyRole in ["daughter", "parent"])
-          || (roomId == "dm_daughter_son" && profile().familyRole in ["daughter", "son"])
-          || (roomId == "dm_parent_son" && profile().familyRole in ["parent", "son"])
-          || (roomId == "dm_daughter_relative" && profile().familyRole in ["daughter", "relative"])
-          || (roomId == "dm_parent_relative" && profile().familyRole in ["parent", "relative"])
-          || (roomId == "dm_relative_son" && profile().familyRole in ["relative", "son"])
-        );
+      return isActiveMember() && (isPrivateRoom(roomId) ? canAccessPrivateRoom(roomId) : (
+        roomId == "family"
+        || (roomId in ["dm_daughter_parent", "dm_daughter_son", "dm_parent_son",
+            "dm_daughter_relative", "dm_parent_relative", "dm_relative_son"] && isAdmin())
+        || (roomId == "dm_daughter_parent" && profile().familyRole in ["daughter", "parent"])
+        || (roomId == "dm_daughter_son" && profile().familyRole in ["daughter", "son"])
+        || (roomId == "dm_parent_son" && profile().familyRole in ["parent", "son"])
+        || (roomId == "dm_daughter_relative" && profile().familyRole in ["daughter", "relative"])
+        || (roomId == "dm_parent_relative" && profile().familyRole in ["parent", "relative"])
+        || (roomId == "dm_relative_son" && profile().familyRole in ["relative", "son"])
+      ));
+    }
+
+    function canWriteRoom(roomId) {
+      return canAccessRoom(roomId) && (roomId == "family"
+        || (isPrivateRoom(roomId) && otherParticipantIsActive(roomId)));
     }
 
     function activeProfile(data) {
@@ -145,7 +166,7 @@ service cloud.firestore {
     match /rooms/{roomId}/messages/{messageId} {
       allow read: if canAccessRoom(roomId);
 
-      allow create: if canAccessRoom(roomId)
+      allow create: if canWriteRoom(roomId)
         && request.resource.data.senderId == request.auth.uid
         && request.resource.data.senderName is string
         && request.resource.data.senderName.size() <= 100
@@ -153,6 +174,7 @@ service cloud.firestore {
         && request.resource.data.senderRole == profile().familyRole
         && request.resource.data.senderEmoji is string
         && request.resource.data.isCallLog is bool
+        && (roomId == "family" || request.resource.data.isCallLog == false)
         && request.resource.data.ts is int
         && request.resource.data.createdAt is timestamp
         && request.resource.data.text is string
@@ -163,16 +185,17 @@ service cloud.firestore {
           "text", "createdAt", "ts", "isCallLog"
         ]);
 
-      allow update: if canAccessRoom(roomId)
+      allow update: if canWriteRoom(roomId)
         && (
-          isAdmin()
+          (roomId == "family" && isAdmin())
           || resource.data.senderId == request.auth.uid
         )
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(["text"]);
 
       allow delete: if canAccessRoom(roomId)
-        && (isAdmin() || resource.data.senderId == request.auth.uid);
+        && ((roomId == "family" && isAdmin()) ||
+          ((roomId == "family" || isPrivateRoom(roomId)) && resource.data.senderId == request.auth.uid));
     }
 
     // Only directory fields are shared. Account emails stay in /users.

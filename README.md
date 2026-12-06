@@ -15,7 +15,7 @@ A private family communication Progressive Web App (PWA), with Firebase Authenti
 
 1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
 2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
-3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v12`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v13`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
 4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
 5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
@@ -25,9 +25,14 @@ The designated active administrator sees **Admin** in the app header. They can r
 
 ## Firestore messaging
 
-- The Family Room and role-pair chats use Firestore documents under `rooms/{roomId}/messages`. Messages update in real time on signed-in devices.
-- A role chat is shared by approved members whose role matches either side of the pair. For example, two approved Son accounts can both see the Parent–Son chat.
-- New messages are saved in Firestore. The app queues selected retryable failures locally and retries when connectivity returns. Older messages that exist only in legacy browser or API storage need a separate migration.
+- Tap a name in the family presence bar to open a private chat. New private rooms are keyed by the two Firebase UIDs. Firestore requires a verified, approved participant to read them. The other participant must also be approved before a new message can be sent.
+- The Family Room still supports group messages. Existing role chats remain available as read-only history under their original permissions. Old messages stay in the role rooms.
+- Chats open on the latest 50 messages. Use **Load earlier messages** to browse older history. Messages are written to Firestore. Selected retryable failures are queued locally. Unsent drafts addressed to legacy role rooms stay in the local outbox and are never sent to an inferred recipient.
+- Voice and video controls remain available in the Family Room. The legacy calling endpoint has no participant-scoped signaling for private chats.
+
+### Private-chat rollout
+
+Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v13`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
 
 ## Firestore presence
 
@@ -55,11 +60,11 @@ Private UID-based chats, authenticated server-side push, and remote WebRTC audio
 
 ## Background chat alerts on Firebase Spark and Vercel
 
-After Firestore confirms a message was saved, the sender's app asks Vercel to send a background alert. The Vercel endpoint verifies the Firebase ID token, current account status, room access, and ownership of that message. Alert recipients must belong to the chat and have enabled Alerts. The message body stays off the lock screen. Existing call alerts continue through the original endpoint.
+After Firestore confirms a message was saved, the sender's app asks Vercel to send a background alert. The Vercel endpoint verifies the Firebase ID token, current account status, room access, and ownership of that message. Private chat alerts go only to the other approved participant if they enabled Alerts. The message body stays off the lock screen. Existing call alerts continue through the original endpoint.
 
 1. In Firebase Console, publish this revision's complete `firestore.rules` for the existing default Firestore database. The account's device registration uses these rules. This deployment requires no Cloud Functions or Firebase Blaze plan.
 2. In the Google Cloud Console for the same Firebase project, create a dedicated service account for chat alerts. Grant it **Cloud Datastore User** on the project and create a JSON key for the account. In **Vercel → Project → Settings → Environment Variables**, add the entire JSON file contents as the sensitive Production variable `FIREBASE_SERVICE_ACCOUNT_JSON`. Keep the key out of source control and chat.
 3. Keep the existing Vercel `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and optional `VAPID_SUBJECT` values. Deploy this revision to Vercel after setting the variables and publishing the rules.
-4. Reopen the app once on each phone and enable **Alerts** if needed. On iOS, open the app installed to the Home Screen. Close the receiving app, send a message from another device, and check that tapping the alert opens the chat. Verify that a role chat alerts only the applicable roles.
+4. Reopen the app once on each phone and enable **Alerts** if needed. On iOS, open the app installed to the Home Screen. Close the receiving app, send a message from another device, and check that tapping the alert opens the chat. Verify that a private message alerts only the other participant, including when two members share a family role.
 
 The sender's app retries its request on reopening or reconnecting for up to five minutes after saving. If the sender closes the app before it can queue the request, the saved chat message may have no alert. Vercel and Firestore usage count toward their respective free quotas.

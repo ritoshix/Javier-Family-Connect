@@ -163,6 +163,7 @@
   <nav class="bg-white border-b border-slate-200 px-3 py-2 flex gap-2 overflow-x-auto shrink-0" id="channelBar"></nav>
 
   <!-- CHAT MESSAGES AREA -->
+  <button id="olderMessagesBtn" type="button" class="hidden shrink-0 border-b border-slate-200 bg-white py-2 text-xs font-semibold text-indigo-700">Load earlier messages</button>
   <main id="messageList" class="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50"></main>
 
   <!-- QUICK ACTION BAR + MESSAGE INPUT -->
@@ -264,7 +265,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
     import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, updateProfile, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, writeBatch, runTransaction, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, setDoc, writeBatch, runTransaction, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, startAfter, endAt, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
     import { firebaseConfig, FAMILY_ADMIN_EMAIL } from "./firebase-config.js";
     import { createPresence, FAMILY_ROLES, familyRoleDetails, isActiveProfile, rosterFields } from "./presence.js";
     const firebaseApp = initializeApp(firebaseConfig);
@@ -399,6 +400,8 @@
       callPollTimer = null;
       unsubscribeRoomMessages?.();
       unsubscribeRoomMessages = null;
+      roomHistory = null;
+      olderMessagesBtn.classList.add('hidden');
       activeFirestoreMessages = [];
       renderMessages();
       document.getElementById('adminDashboardBtn').classList.add('hidden');
@@ -434,10 +437,12 @@
         name: profile.displayName || firebaseUser.displayName || 'Family Member'
       };
       applyLockedUserUI(currentUser);
+      if (activeChannel.startsWith('private~') && !privatePeerId(activeChannel)) activeChannel = 'family';
       if (!previous && params.has('room')) {
         const room = params.get('room');
         const channel = CHANNELS.find(item => getChannelKey(item.id) === room);
-        if (channel) activeChannel = channel.id;
+        if (privatePeerId(room)) activeChannel = room;
+        else if (channel) activeChannel = channel.id;
       }
       if (activeChannel === role) activeChannel = 'family';
       if (!previous || previous.role !== role) {
@@ -798,8 +803,8 @@
         const isMe = member.uid === currentUser?.uid;
         const displayName = (member.displayName || 'Family Member') + (isMe ? ' (You)' : '');
         const role = familyRoleDetails(member.familyRole);
-        const canOpenRoleChat = currentUser && !isMe && role.id !== 'relative' && role.id !== currentUser.role;
-        const pill = document.createElement(canOpenRoleChat ? 'button' : 'div');
+        const privateRoom = !isMe && currentUser && makePrivateRoom(member.uid);
+        const pill = document.createElement(privateRoom ? 'button' : 'div');
         pill.className = `flex items-center gap-2 px-2.5 py-1 rounded-full border text-left shrink-0 ${
           member.online ? 'bg-emerald-950/70 border-emerald-500/40 text-white' : 'bg-slate-800/80 border-slate-700 text-slate-300'
         }`;
@@ -815,11 +820,11 @@
         detail.textContent = !member.loaded ? 'Status unknown' : member.online ? 'Online' :
           member.lastSeen ? `Offline · ${formatLastSeen(member.lastSeen)}` : 'Offline · Not yet active';
         if (member.lastSeen) detail.title = new Date(member.lastSeen).toLocaleString();
-        if (canOpenRoleChat) {
+        if (privateRoom) {
           pill.type = 'button';
-          pill.title = `Open ${role.label} role chat`;
-          pill.setAttribute('aria-label', `${displayName}, ${role.label}, ${detail.textContent}. Open ${role.label} role chat`);
-          pill.addEventListener('click', () => selectChannel(role.id));
+          pill.title = `Open private chat with ${displayName}`;
+          pill.setAttribute('aria-label', `${displayName}, ${role.label}, ${detail.textContent}. Open private chat`);
+          pill.addEventListener('click', () => selectChannel(privateRoom));
         }
         container.appendChild(pill);
       }
@@ -837,25 +842,52 @@
     }
 
     function updateActiveChannelHeader(online = familyPresence.filter(member => member.online).length) {
-      const channel = CHANNELS.find(item => item.id === activeChannel) || CHANNELS[0];
-      document.getElementById('activeChannelLabel').textContent = channel.label;
+      const peerId = privatePeerId(activeChannel);
+      const peer = familyPresence.find(member => member.uid === peerId);
+      const channel = CHANNELS.find(item => item.id === activeChannel);
+      const archived = !peerId && activeChannel !== 'family';
+      const peerUnavailable = !!peerId && presenceStatus === 'ready' && !peer;
+      document.getElementById('activeChannelLabel').textContent = peerId
+        ? (peer?.displayName || 'Private chat') : (channel?.label || 'Family Room');
+      document.getElementById('messageForm').classList.toggle('hidden', archived || peerUnavailable);
+      document.getElementById('startVoiceCallBtn').classList.toggle('hidden', activeChannel !== 'family');
+      document.getElementById('startVideoCallBtn').classList.toggle('hidden', activeChannel !== 'family');
       document.getElementById('activeChannelPresence').textContent =
-        channel.id === 'family' && presenceStatus === 'ready' && navigator.onLine ? `• ${online} online now` : '';
+        archived ? 'Read-only history' : peerUnavailable ? 'Member unavailable' : peerId ? 'Private chat' :
+        presenceStatus === 'ready' && navigator.onLine ? `• ${online} online now` : '';
     }
 
     // --- CHANNELS, REAL-TIME SYNC & OFFLINE OUTBOX ---
     const CHANNELS = [
       { id: 'family', label: 'Family Room', emoji: '🏠' },
-      ...SELECTABLE_ROLES.map(role => ({ ...role, label: `${role.label} chat` }))
+      ...SELECTABLE_ROLES.map(role => ({ ...role, label: `${role.label} history` }))
     ];
 
     let activeChannel = 'family';
     let activeFirestoreMessages = [];
     let unsubscribeRoomMessages = null;
+    let roomHistory = null;
+    const MESSAGE_PAGE_SIZE = 50;
+    const olderMessagesBtn = document.getElementById('olderMessagesBtn');
     let lastHandledCallId = null;
     const syncChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('javier_connect_sync') : null;
 
+    const PRIVATE_ROOM_PATTERN = /^private~([A-Za-z0-9_-]{1,128})~([A-Za-z0-9_-]{1,128})$/;
+
+    function makePrivateRoom(peerId) {
+      const room = 'private~' + [currentUser.uid, peerId].sort().join('~');
+      return PRIVATE_ROOM_PATTERN.test(room) ? room : null;
+    }
+
+    function privatePeerId(room) {
+      const pair = PRIVATE_ROOM_PATTERN.exec(room);
+      if (!pair || !currentUser || pair[1] === pair[2]) return null;
+      if (pair[1] === currentUser.uid) return pair[2];
+      return pair[2] === currentUser.uid ? pair[1] : null;
+    }
+
     function getChannelKey(chId) {
+      if (privatePeerId(chId)) return chId;
       if (chId === 'family' || !currentUser) return 'family';
       const pair = [currentUser.role, chId].sort().join('_');
       return 'dm_' + pair;
@@ -887,25 +919,38 @@
     }
 
     function subscribeToActiveRoom() {
-      if (unsubscribeRoomMessages) {
-        unsubscribeRoomMessages();
-        unsubscribeRoomMessages = null;
-      }
+      unsubscribeRoomMessages?.();
+      unsubscribeRoomMessages = null;
+      roomHistory = null;
+      olderMessagesBtn.classList.add('hidden');
+      olderMessagesBtn.disabled = false;
       activeFirestoreMessages = [];
       renderMessages();
       if (!currentUser || !auth.currentUser) return;
       const roomKey = getChannelKey(activeChannel);
-      const messagesQuery = query(
-        collection(db, 'rooms', roomKey, 'messages'),
-        orderBy('createdAt', 'asc'),
-        limit(200)
-      );
-      unsubscribeRoomMessages = onSnapshot(messagesQuery, (snapshot) => {
-        activeFirestoreMessages = snapshot.docs.map((item) => {
+      const history = {
+        roomKey,
+        messages: collection(db, 'rooms', roomKey, 'messages'),
+        hasOlder: false
+      };
+      roomHistory = history;
+      watchRoomHistory(history);
+    }
+
+    function watchRoomHistory(history, boundary, preserveScroll = false) {
+      unsubscribeRoomMessages?.();
+      const messagesQuery = query(history.messages, orderBy('createdAt', 'desc'),
+        boundary ? endAt(boundary) : limit(MESSAGE_PAGE_SIZE));
+      unsubscribeRoomMessages = onSnapshot(messagesQuery, snapshot => {
+        if (roomHistory !== history) return;
+        if (!boundary) history.hasOlder = snapshot.size === MESSAGE_PAGE_SIZE;
+        history.oldest = snapshot.docs.at(-1);
+        olderMessagesBtn.classList.toggle('hidden', !history.hasOlder);
+        activeFirestoreMessages = [...snapshot.docs].reverse().map(item => {
           const data = item.data();
           return {
             id: item.id,
-            channel: roomKey,
+            channel: history.roomKey,
             senderId: data.senderId,
             senderName: data.senderName || 'Family member',
             senderEmoji: data.senderEmoji || '💬',
@@ -915,17 +960,40 @@
             ts: data.createdAt?.toMillis?.() || data.ts || Date.now()
           };
         });
-        renderMessages();
-      }, (error) => {
+        renderMessages(preserveScroll || !!boundary);
+        preserveScroll = false;
+      }, error => {
+        if (roomHistory !== history) return;
         console.error('Firestore room listener:', error);
+        olderMessagesBtn.classList.add('hidden');
         const list = document.getElementById('messageList');
         list.innerHTML = '<div class="text-center text-xs text-rose-500 mt-10">Unable to load this chat. Check your connection or room permissions.</div>';
       });
     }
 
-    function renderMessages() {
+    olderMessagesBtn.addEventListener('click', async () => {
+      const history = roomHistory;
+      if (!history?.oldest) return;
+      olderMessagesBtn.disabled = true;
+      try {
+        const page = await getDocs(query(history.messages, orderBy('createdAt', 'desc'),
+          startAfter(history.oldest), limit(MESSAGE_PAGE_SIZE)));
+        if (roomHistory !== history) return;
+        history.hasOlder = page.size === MESSAGE_PAGE_SIZE;
+        olderMessagesBtn.classList.toggle('hidden', !history.hasOlder);
+        const oldest = page.docs.at(-1);
+        if (oldest) watchRoomHistory(history, oldest, true);
+      } catch (error) {
+        if (roomHistory === history) console.warn('Earlier messages unavailable:', error.code);
+      } finally {
+        if (roomHistory === history) olderMessagesBtn.disabled = false;
+      }
+    });
+
+    function renderMessages(preserveScroll = false) {
       const list = document.getElementById('messageList');
       const msgs = activeFirestoreMessages;
+      const oldOffset = list.scrollHeight - list.scrollTop;
       list.innerHTML = '';
 
       if (msgs.length === 0) {
@@ -950,7 +1018,7 @@
         `;
         list.appendChild(row);
       });
-      list.scrollTop = list.scrollHeight;
+      list.scrollTop = preserveScroll ? list.scrollHeight - oldOffset : list.scrollHeight;
     }
 
     function escapeHtml(str) {
@@ -1024,6 +1092,11 @@
       }
       const remaining = [];
       for (const msg of q) {
+        // Preserve older queued drafts without writing them into read-only history.
+        if ((msg.channel || 'family').startsWith('dm_') || msg.senderId !== currentUser?.uid) {
+          remaining.push(msg);
+          continue;
+        }
         try {
           const messageRef = await addDoc(collection(db, 'rooms', msg.channel || 'family', 'messages'), {
             senderId: msg.senderId,
@@ -1075,7 +1148,7 @@
     }
 
     async function postMessage(text, isCallLog = false) {
-      if (!currentUser || !text.trim()) return;
+      if (!currentUser || !text.trim() || (activeChannel !== 'family' && !privatePeerId(activeChannel))) return;
       const msg = {
         id: 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         channel: getChannelKey(activeChannel),
@@ -1187,7 +1260,7 @@
     }
 
     async function startCall(videoMode) {
-      if (!currentUser) return;
+      if (!currentUser || activeChannel !== 'family') return;
       isVideoCall = videoMode;
       micMuted = false;
       camOff = false;
@@ -1276,7 +1349,10 @@
     document.getElementById('startVideoCallBtn').addEventListener('click', () => startCall(true));
     document.getElementById('endCallBtn').addEventListener('click', endCall);
     document.getElementById('declineCallBtn').addEventListener('click', endCall);
-    document.getElementById('acceptCallBtn').addEventListener('click', () => startCall(isVideoCall));
+    document.getElementById('acceptCallBtn').addEventListener('click', () => {
+      selectChannel('family');
+      startCall(isVideoCall);
+    });
 
     document.getElementById('toggleMicBtn').addEventListener('click', (e) => {
       micMuted = !micMuted;
