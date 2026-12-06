@@ -15,7 +15,7 @@ A private family communication Progressive Web App (PWA), with Firebase Authenti
 
 1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
 2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
-3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v15`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v16`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
 4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
 5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
@@ -36,7 +36,7 @@ Private messages display **Seen** once the other participant reaches the message
 
 ### Private-chat and read-receipt rollout
 
-Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v15`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
+Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v16`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
 
 ## Firestore presence
 
@@ -75,4 +75,4 @@ The sender's app retries its request on reopening or reconnecting for up to five
 
 ## App updates
 
-The footer shows the version currently loaded. The app confirms each new version once per browser profile after **Got it** is tapped. If the service worker finds a newer version while the app is open, choose **Reload app** to switch to it. Bump the footer version and the service-worker cache version together when releasing app changes, and update the installed-version notice with the release highlights.
+The footer shows the version currently loaded. The app shows a short notice when it detects a newer version and remembers the version once the notice is closed. A first visit sets a baseline. Bump the footer version and the service-worker cache version together when releasing app changes.
