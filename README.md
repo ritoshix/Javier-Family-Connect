@@ -15,13 +15,13 @@ A private family communication Progressive Web App (PWA), with Firebase Authenti
 
 1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
 2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
-3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v9`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v10`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
 4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
 5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
 ## Admin Dashboard
 
-The designated active administrator sees **Admin** in the app header. They can review account counts, approve, suspend or reactivate family accounts, and assign the Parent, Son, Daughter, or Other Relative family role. The designated administrator's account is protected against role and status changes. Use the dashboard for these changes so the account and its presence directory entry update together.
+The designated active administrator sees **Admin** in the app header. They can review account counts, approve, suspend or reactivate family accounts, and assign Parent, Son, or Daughter. Existing Other Relative accounts retain their role until an administrator changes it. The designated administrator's account is protected against role and status changes. Use the dashboard for these changes so the account and its presence directory entry update together.
 
 ## Firestore messaging
 

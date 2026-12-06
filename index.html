@@ -38,7 +38,7 @@
         <input id="authName" type="text" maxlength="40" autocomplete="name" placeholder="Your name (new accounts)" class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm" />
         <input id="authEmail" type="email" autocomplete="email" placeholder="Email address" class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm" />
         <input id="authPassword" type="password" minlength="6" autocomplete="current-password" placeholder="Password (at least 6 characters)" class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm" />
-        <select id="authFamilyRole" class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm"><option value="parent">Parent</option><option value="son">Son</option><option value="daughter">Daughter</option><option value="relative">Other family member</option></select>
+        <select id="authFamilyRole" class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm"><option value="parent">Parent</option><option value="son">Son</option><option value="daughter">Daughter</option></select>
       </div>
       <div class="grid grid-cols-2 gap-2"><button id="authSignInBtn" class="rounded-xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white">Sign In</button><button id="authRegisterBtn" class="rounded-xl bg-slate-100 px-4 py-3 text-sm font-bold text-slate-700">Create Account</button></div>
       <button id="authSignOutBtn" class="hidden w-full rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600">Sign out</button>
@@ -120,11 +120,11 @@
   </div>
 
   <!-- MAIN APP SHELL -->
-  <header class="safe-top bg-indigo-600 text-white px-4 py-3 shadow-md flex items-center justify-between shrink-0 max-[375px]:flex-col max-[375px]:items-stretch max-[375px]:gap-2">
-    <div class="flex items-center gap-2.5 min-w-0">
-      <img src="./icons/icon-192.png" alt="Logo" class="w-9 h-9 rounded-xl bg-white/10 p-0.5 shrink-0" />
+  <header class="safe-top bg-indigo-600 text-white px-4 py-3 shadow-md flex items-center justify-between gap-x-2 gap-y-1.5 shrink-0 max-[420px]:flex-wrap max-[420px]:px-2.5">
+    <div class="flex items-center gap-2 min-w-0">
+      <img src="./icons/icon-192.png" alt="Logo" class="w-8 h-8 rounded-xl bg-white/10 p-0.5 shrink-0" />
       <div class="truncate">
-        <div class="font-bold text-base leading-tight truncate">Javier Family Connect</div>
+        <div class="font-bold text-sm leading-tight truncate">Javier Family Connect</div>
         <div class="text-[11px] text-indigo-200 flex items-center gap-1.5">
           <span id="connDot" class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
           <span id="onlineSummaryText">Loading family presence…</span>
@@ -132,7 +132,7 @@
       </div>
     </div>
 
-    <div class="flex items-center gap-1.5 shrink-0 pl-2 max-[375px]:justify-between max-[375px]:pl-0">
+    <div class="ml-auto flex items-center gap-1.5 shrink-0">
       <button id="adminDashboardBtn" class="hidden px-2.5 py-1.5 rounded-xl bg-white text-indigo-700 text-xs font-bold shadow-sm" type="button">Admin</button>
       <button id="enablePushBtn" class="px-2.5 py-1.5 rounded-xl bg-amber-400 text-slate-950 hover:bg-amber-300 text-xs font-bold transition" title="Enable Background Alerts">
         🔔 Alerts
@@ -144,7 +144,6 @@
         <span id="badgeEmoji">🛡️</span>
         <span id="badgeName" class="max-w-[80px] truncate">Account</span>
       </div>
-      <button id="headerSignOutBtn" class="hidden px-2 py-1.5 rounded-xl bg-white/15 text-xs font-semibold whitespace-nowrap" type="button" aria-label="Sign out" title="Sign out">Sign out</button>
     </div>
   </header>
 
@@ -325,7 +324,6 @@
     const authPassword = document.getElementById('authPassword');
     const authRole = document.getElementById('authFamilyRole');
     const authSignOutBtn = document.getElementById('authSignOutBtn');
-    const headerSignOutBtn = document.getElementById('headerSignOutBtn');
 
     function showAuthNotice(message, isError = false) {
       authNotice.textContent = message;
@@ -380,7 +378,6 @@
     }
 
     authSignOutBtn.addEventListener('click', signOutFamilyAccount);
-    headerSignOutBtn.addEventListener('click', signOutFamilyAccount);
 
     function clearFamilySession() {
       currentUser = null;
@@ -391,7 +388,6 @@
       unsubscribeRoomMessages = null;
       activeFirestoreMessages = [];
       renderMessages();
-      headerSignOutBtn.classList.add('hidden');
       document.getElementById('adminDashboardBtn').classList.add('hidden');
       document.getElementById('adminDashboardModal').classList.add('hidden');
       document.getElementById('adminApprovalPanel')?.remove();
@@ -433,7 +429,6 @@
       if (previous) return;
 
       authGate.classList.add('hidden');
-      headerSignOutBtn.classList.remove('hidden');
       presence.start(firebaseUser.uid);
       checkPushBanner();
       pollServerSync();
@@ -585,7 +580,9 @@
           controls.className = 'grid grid-cols-2 gap-2';
           const role = document.createElement('select');
           role.className = 'min-w-0 rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs';
-          [['parent','Parent'],['son','Son'],['daughter','Daughter'],['relative','Other relative']].forEach(([value,label]) => {
+          const availableRoles = [...SELECTABLE_ROLES];
+          if (!SELECTABLE_ROLES.some(({ id }) => id === member.familyRole)) availableRoles.push(familyRoleDetails('relative'));
+          availableRoles.forEach(({ id: value, label }) => {
             const option = document.createElement('option'); option.value=value; option.textContent=label; role.appendChild(option);
           });
           role.value = ['parent','son','daughter','relative'].includes(member.familyRole) ? member.familyRole : 'relative';
@@ -739,6 +736,8 @@
     document.getElementById('enablePushBtn').addEventListener('click', enableBackgroundAlerts);
     document.getElementById('bannerEnablePushBtn').addEventListener('click', enableBackgroundAlerts);
 
+    const SELECTABLE_ROLES = FAMILY_ROLES.filter(role => role.id !== 'relative');
+
     // --- FAMILY PRESENCE ---
     let familyPresence = [];
     let presenceStatus = 'idle';
@@ -768,7 +767,7 @@
         const isMe = member.uid === currentUser?.uid;
         const displayName = (member.displayName || 'Family Member') + (isMe ? ' (You)' : '');
         const role = familyRoleDetails(member.familyRole);
-        const canOpenRoleChat = currentUser && !isMe && role.id !== currentUser.role;
+        const canOpenRoleChat = currentUser && !isMe && role.id !== 'relative' && role.id !== currentUser.role;
         const pill = document.createElement(canOpenRoleChat ? 'button' : 'div');
         pill.className = `flex items-center gap-2 px-2.5 py-1 rounded-full border text-left shrink-0 ${
           member.online ? 'bg-emerald-950/70 border-emerald-500/40 text-white' : 'bg-slate-800/80 border-slate-700 text-slate-300'
@@ -816,7 +815,7 @@
     // --- CHANNELS, REAL-TIME SYNC & OFFLINE OUTBOX ---
     const CHANNELS = [
       { id: 'family', label: 'Family Room', emoji: '🏠' },
-      ...FAMILY_ROLES.map(role => ({ ...role, label: `${role.label} chat` }))
+      ...SELECTABLE_ROLES.map(role => ({ ...role, label: `${role.label} chat` }))
     ];
 
     let activeChannel = 'family';
