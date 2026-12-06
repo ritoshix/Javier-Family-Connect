@@ -6,6 +6,7 @@ const webPush = require('web-push');
 
 const projectId = 'javier-family-connect';
 const maxAgeMs = 300_000;
+const maxPreviewLength = 180;
 const privateRoomPattern = /^private~([A-Za-z0-9_-]{1,128})~([A-Za-z0-9_-]{1,128})$/;
 const pushHosts = new Set([
   'fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'
@@ -189,10 +190,15 @@ module.exports = async (req, res) => {
       if (error.code === 6 || error.code === 'already-exists') return res.status(204).end();
       throw error;
     }
+    const text = typeof saved.text === 'string' ? saved.text.trim().replace(/\s+/g, ' ') : '';
+    const characters = Array.from(text);
+    const preview = characters.length > maxPreviewLength
+      ? characters.slice(0, maxPreviewLength - 1).join('') + '…'
+      : text;
     const payload = JSON.stringify({
       type: 'message',
       title: 'Javier Family Connect',
-      body: 'You have a new family message.',
+      body: preview || 'You have a new family message.',
       channel: roomId,
       roomNotification: true
     });
