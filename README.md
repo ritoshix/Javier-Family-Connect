@@ -15,7 +15,7 @@ A private family communication Progressive Web App (PWA), with Firebase Authenti
 
 1. In the Firebase Console, select **Javier Family Connect** (`javier-family-connect`). Confirm **Authentication → Sign-in method → Email/Password** is enabled and that Firestore uses the existing **(default)** database in `asia-southeast1`.
 2. Open **Firestore Database → Rules**. Paste the complete `firestore.rules` from this revision and click **Publish**. This update uses Firestore's built-in indexes and requires no new Vercel environment variables.
-3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v22`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
+3. Deploy this revision to Vercel. The repository deploys from `main`. Refresh open app windows and reopen installed PWAs to load cache version `javier-connect-v23`. Coordinate the two releases closely because account approvals and profile changes from an older app version can fail after the new rules are published.
 4. While online, sign in with the verified designated administrator account (`christianmjavier@gmail.com`). The app fills in directory entries for existing active accounts, including members who have never opened the new version. If a device still shows **Presence setup pending**, reconnect and sign out and back in as the admin to retry the directory setup.
 5. Verify the Admin Dashboard, Family Room, and presence across the installed phones using the checklist below.
 
@@ -36,7 +36,7 @@ Private messages display **Seen** once the other participant reaches the message
 
 ### Private-chat and read-receipt rollout
 
-Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v22`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
+Publish the complete rules for the default Firestore database, then deploy the app and Vercel alert endpoint from the same revision. Reopen installed apps so they load cache `javier-connect-v23`. An older app can still display role history after the rules update, but attempts to send to those rooms are rejected.
 
 ## Firestore presence
 
@@ -69,7 +69,7 @@ After Firestore confirms a message was saved, the sender's app asks Vercel to se
 1. In Firebase Console, publish this revision's complete `firestore.rules` for the existing default Firestore database. The account's device registration uses these rules. This deployment requires no Cloud Functions or Firebase Blaze plan.
 2. In the Google Cloud Console for the same Firebase project, create a dedicated service account for chat alerts. Grant it **Cloud Datastore User** on the project and create a JSON key for the account. In **Vercel → Project → Settings → Environment Variables**, add the entire JSON file contents as the sensitive Production variable `FIREBASE_SERVICE_ACCOUNT_JSON`. Keep the key out of source control and chat.
 3. Keep the existing Vercel `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and optional `VAPID_SUBJECT` values. Deploy this revision to Vercel after setting the variables and publishing the rules.
-4. Reopen the app once on each phone and enable **Alerts** if needed. The control shows **On** after Vercel verifies the signed-in account and saves its device registration to Firestore. On iOS, open the app installed to the Home Screen. Close the receiving app, send a message from another device, and check that tapping the alert opens the chat. Verify that a private message alerts only the other participant, including when two members share a family role.
+4. Reopen the app once on each phone and enable **Alerts** if needed. The control shows **On** after Vercel verifies the signed-in account and saves its device registration to Firestore. On iOS or iPadOS 16.4 or later, open the app from its Home Screen icon and tap **Alerts** to request the system permission. Close the receiving app, send a message from another device, and check that tapping the alert opens the chat. Verify that a private message alerts only the other participant, including when two members share a family role.
 
 The sender's app retries its request on reopening or reconnecting for up to five minutes after saving. If the sender closes the app before it can queue the request, the saved chat message may have no alert. Vercel and Firestore usage count toward their respective free quotas.
 

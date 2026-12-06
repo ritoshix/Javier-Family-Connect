@@ -198,7 +198,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="22">1.0.4</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="23">1.0.5</span>
     </p>
   </footer>
 
@@ -259,8 +259,8 @@
           <p class="text-slate-600 mt-0.5">Tap <strong>⋮ Menu → Install app</strong>, then tap <strong>🔔 Alerts</strong> in the top bar and allow notifications.</p>
         </div>
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-          <div class="font-bold text-slate-800">🍎 iPhone / iPad (Safari 16.4+)</div>
-          <p class="text-slate-600 mt-0.5">Tap <strong>Share → Add to Home Screen</strong> first. Open the app from your Home Screen icon, then tap <strong>🔔 Alerts</strong> to enable iOS push alerts.</p>
+          <div class="font-bold text-slate-800">🍎 iPhone / iPad (iOS or iPadOS 16.4+)</div>
+          <p class="text-slate-600 mt-0.5">In Safari, tap <strong>Share → Add to Home Screen</strong>. Open the Home Screen icon, tap <strong>🔔 Alerts</strong>, and choose <strong>Allow</strong>.</p>
         </div>
       </div>
       <button id="closeInstallModalBottom" class="w-full py-3 rounded-2xl bg-indigo-600 text-white font-bold text-sm">Got It</button>
@@ -831,7 +831,7 @@
       return { userVisibleOnly: true, applicationServerKey };
     }
 
-    async function registerPushSubscription(userInitiated = false) {
+    async function registerPushSubscription() {
       const user = currentUser;
       if (!user || !('serviceWorker' in navigator)) return;
       if (pendingPushRegistration) return pendingPushRegistration;
@@ -839,18 +839,11 @@
       pendingPushRegistration = (async () => {
         setAlertsState('connecting');
         try {
-          let subscription;
-          const activeRegistration = swRegistration?.active ? swRegistration : null;
-          if (userInitiated && activeRegistration && pushPublicKey && Notification.permission === 'default') {
-            // Invoke subscribe during the tap on browsers that require a user gesture.
-            subscription = await activeRegistration.pushManager.subscribe(subscribeOptions(pushPublicKey));
-          }
-
           const [registration, publicKey] = await Promise.all([
-            activeRegistration || navigator.serviceWorker.ready, loadPushKey()
+            swRegistration?.active ? swRegistration : navigator.serviceWorker.ready, loadPushKey()
           ]);
           if (currentUser?.uid !== user.uid) return;
-          subscription ||= await registration.pushManager.getSubscription();
+          let subscription = await registration.pushManager.getSubscription();
           const existingKey = subscription?.options?.applicationServerKey;
           if (existingKey) {
             const bytes = new Uint8Array(existingKey);
@@ -908,22 +901,37 @@
     }
 
     async function enableBackgroundAlerts() {
-      if (!('Notification' in window) || !('PushManager' in window)) {
+      const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+      if ((appleMobile && !installed) || !('Notification' in window) ||
+          !('PushManager' in window) || !('serviceWorker' in navigator)) {
         document.getElementById('installModal').classList.remove('hidden');
         return;
       }
-      if (Notification.permission === 'denied') {
-        setAlertsState('off', 'Allow notifications for this app in your device or browser settings.');
-        return;
-      }
-      if (Notification.permission === 'default' && (!swRegistration?.active || !pushPublicKey)) {
-        const permission = await Notification.requestPermission();
-        if (permission !== 'granted') {
-          setAlertsState('off', 'Allow notifications to receive chat alerts on this device.');
+      if (!currentUser) return;
+
+      let permission = Notification.permission;
+      if (permission === 'default') {
+        try {
+          // Ask directly from the tap, before waiting for the service worker or network.
+          permission = await Notification.requestPermission();
+        } catch (error) {
+          console.warn('Notification permission request failed:', error.name);
+          setAlertsState('off', 'Your browser could not open the notification prompt. Reopen the app and tap Alerts again.');
           return;
         }
       }
-      await registerPushSubscription(true);
+      if (permission !== 'granted') {
+        const message = permission === 'denied' && appleMobile
+          ? 'On your iPhone or iPad, open Settings → Notifications → Javier Family Connect and turn on Allow Notifications.'
+          : permission === 'denied'
+            ? 'Allow notifications for this app in your device or browser settings.'
+            : 'Tap Alerts again when you’re ready to allow notifications.';
+        setAlertsState('off', message);
+        return;
+      }
+      await registerPushSubscription();
     }
 
     document.getElementById('enablePushBtn').addEventListener('click', enableBackgroundAlerts);
