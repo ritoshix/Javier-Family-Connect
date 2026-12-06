@@ -752,7 +752,7 @@
             activeChannel = member.role;
             updateActiveChannelHeader();
             renderChannels();
-            renderMessages();
+            subscribeToActiveRoom();
           });
         }
         container.appendChild(pill);
