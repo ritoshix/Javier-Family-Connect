@@ -1,6 +1,6 @@
-const APP_BUILD = 30;
-const APP_RELEASE = '1.2.3';
-const APP_NOTES = ["The installed app can use saved files during a temporary server error."];
+const APP_BUILD = 31;
+const APP_RELEASE = '1.2.4';
+const APP_NOTES = ["Unsent chat messages are saved on your device and retried when the app reconnects.", "React to messages with emoji in the Family Room and private chats."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

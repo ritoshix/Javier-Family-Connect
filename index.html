@@ -198,7 +198,7 @@
     </div>
 
     <form id="messageForm" class="flex items-center gap-2">
-      <input id="messageInput" type="text" autocomplete="off"
+      <input id="messageInput" type="text" maxlength="5000" autocomplete="off"
         placeholder="Send a message to family..."
         class="flex-1 px-4 py-3 rounded-2xl bg-slate-100 focus:bg-white border border-transparent focus:border-indigo-400 focus:outline-none text-sm select-text" />
       <button type="submit"
@@ -207,7 +207,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="30">1.2.3</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="31">1.2.4</span>
     </p>
   </footer>
 
@@ -284,7 +284,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["The installed app can use saved files during a temporary server error."];
+      const releaseNotes = ["Unsent chat messages are saved on your device and retried when the app reconnects.", "React to messages with emoji in the Family Room and private chats."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -349,7 +349,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
     import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, updateProfile, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, writeBatch, runTransaction, addDoc, collection, query, where, getDocs, onSnapshot, orderBy, limit, startAfter, endAt, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, setDoc, updateDoc, FieldPath, deleteField, writeBatch, runTransaction, collection, query, where, getDocs, onSnapshot, orderBy, limit, startAfter, endAt, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
     import { firebaseConfig, FAMILY_ADMIN_EMAIL } from "./firebase-config.js";
     import { createPresence, FAMILY_ROLES, familyRoleDetails, isActiveProfile, rosterFields } from "./presence.js";
     import { createGroupCalls } from "./group-call.js";
@@ -399,6 +399,9 @@
     let chatAlertRetryTimer;
 
     const OUTBOX_KEY = 'javier_family_connect_outbox';
+    const OUTBOX_PREFIX = OUTBOX_KEY + ':';
+    let flushingOutbox = false;
+    let retryOutbox = false;
     let currentUser = null;
     let unsubscribeProfile = null;
     let authGeneration = 0;
@@ -478,6 +481,7 @@
 
     function clearFamilySession() {
       currentUser = null;
+      document.getElementById('outboxBadge').classList.add('hidden');
       setAlertsState('off');
       presence.stop();
       groupCalls.stop();
@@ -534,7 +538,10 @@
       checkPushBanner();
       groupCalls.start(firebaseUser.uid);
       chatAlertRetryTimer = setInterval(() => {
-        if (document.visibilityState === 'visible') flushChatAlerts();
+        if (document.visibilityState === 'visible') {
+          flushOutbox();
+          flushChatAlerts();
+        }
       }, 15000);
       flushOutbox();
       flushChatAlerts();
@@ -1123,6 +1130,7 @@
             senderEmoji: data.senderEmoji || '💬',
             senderRole: data.senderRole || 'relative',
             text: data.text || '',
+            reactions: data.reactions || {},
             isCallLog: !!data.isCallLog,
             messageAt: item.metadata.hasPendingWrites ? null : data.createdAt,
             ts: data.createdAt?.toMillis?.() || data.ts || Date.now()
@@ -1279,6 +1287,56 @@
     window.addEventListener('pageshow', scheduleReadReceipt);
     document.getElementById('appUpdateDialog').addEventListener('close', scheduleReadReceipt);
 
+    const messageEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
+    function renderReactions(message, roomKey) {
+      const reactions = Object.values(message.reactions || {});
+      const own = message.reactions?.[currentUser.uid];
+      const picker = document.createElement('details');
+      picker.className = 'mt-0.5 max-w-full px-1 text-xs';
+      const summary = document.createElement('summary');
+      summary.className = 'cursor-pointer rounded-full px-2 py-1 text-slate-600';
+      summary.setAttribute('aria-label', 'React to message');
+      summary.textContent = messageEmojis.map(emoji => {
+        const count = reactions.filter(reaction => reaction === emoji).length;
+        return count ? `${emoji} ${count}` : '';
+      }).filter(Boolean).join(' · ') || '☺ React';
+      const choices = document.createElement('div');
+      choices.className = 'flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1';
+      const error = document.createElement('p');
+      error.setAttribute('role', 'status');
+      picker.append(summary, choices, error);
+      for (const emoji of messageEmojis) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'rounded-lg px-2 py-1 text-base aria-pressed:bg-indigo-100';
+        button.setAttribute('aria-pressed', String(own === emoji));
+        button.textContent = emoji;
+        button.addEventListener('click', async () => {
+          const uid = currentUser?.uid;
+          if (!uid || uid !== auth.currentUser?.uid) return;
+          try {
+            await updateDoc(doc(db, 'rooms', roomKey, 'messages', message.id),
+              new FieldPath('reactions', uid), own === emoji ? deleteField() : emoji);
+            picker.open = false;
+          } catch {
+            if (picker.isConnected) error.textContent = 'Could not save reaction.';
+            else if (currentUser?.uid === uid && roomHistory?.roomKey === roomKey) showReactionError();
+          }
+        });
+        choices.append(button);
+      }
+      return picker;
+    }
+
+    function showReactionError() {
+      const error = document.createElement('p');
+      error.className = 'text-center text-xs text-rose-700';
+      error.setAttribute('role', 'status');
+      error.textContent = 'Could not save reaction.';
+      messageList.append(error);
+    }
+
     function renderMessages(preserveScroll = false) {
       const list = document.getElementById('messageList');
       const msgs = activeFirestoreMessages;
@@ -1306,6 +1364,10 @@
               : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
           }">${escapeHtml(m.text)}</div>
         `;
+        const roomKey = roomHistory?.roomKey;
+        if (currentUser && !m.isCallLog && (roomKey === 'family' || privatePeerId(roomKey || ''))) {
+          row.append(renderReactions(m, roomKey));
+        }
         if (isMine && !m.isCallLog && roomHistory?.unsubscribeReceipts) {
           const receipt = document.createElement('div');
           receipt.className = 'max-w-[80%] px-1 text-[11px] text-slate-600';
@@ -1331,14 +1393,23 @@
       return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
-    function queueOutbox(msg) {
-      const q = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
-      q.push(msg);
-      localStorage.setItem(OUTBOX_KEY, JSON.stringify(q));
-      document.getElementById('outboxBadge').classList.remove('hidden');
-      if ('serviceWorker' in navigator && 'SyncManager' in window) {
-        navigator.serviceWorker.ready.then((reg) => reg.sync.register('javier-outbox-sync')).catch(() => {});
-      }
+    function storeOutboxMessage(msg) {
+      localStorage.setItem(OUTBOX_PREFIX + msg.id, JSON.stringify(msg));
+    }
+
+    function pendingMessages(uid) {
+      return Object.keys(localStorage).filter(key => key.startsWith(OUTBOX_PREFIX))
+        .map(key => {
+          try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+        })
+        .filter(msg => msg?.senderId === uid && !(msg.channel || 'family').startsWith('dm_'))
+        .sort((first, second) => first.ts - second.ts);
+    }
+
+    function updateOutboxBadge(messages, failed = false) {
+      const badge = document.getElementById('outboxBadge');
+      badge.classList.toggle('hidden', !messages.length);
+      badge.textContent = failed ? 'Message waiting to retry' : `${messages.length} queued`;
     }
 
     async function requestChatAlert(user, alert) {
@@ -1391,36 +1462,67 @@
     }
 
     async function flushOutbox() {
-      const q = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
-      if (q.length === 0) {
-        document.getElementById('outboxBadge').classList.add('hidden');
+      const uid = currentUser?.uid;
+      if (!uid || auth.currentUser?.uid !== uid) return;
+      if (flushingOutbox) {
+        retryOutbox = true;
         return;
       }
-      const remaining = [];
-      for (const msg of q) {
-        // Preserve older queued drafts without writing them into read-only history.
-        if ((msg.channel || 'family').startsWith('dm_') || msg.senderId !== currentUser?.uid) {
-          remaining.push(msg);
-          continue;
+      flushingOutbox = true;
+      let failed = false;
+      try {
+        let legacy = [];
+        try { legacy = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch {}
+        if (!Array.isArray(legacy)) legacy = [];
+        legacy = legacy.filter(msg => msg && typeof msg.id === 'string');
+        for (const msg of legacy) {
+          if (msg.senderId === uid && !(msg.channel || 'family').startsWith('dm_')) {
+            const key = new TextEncoder().encode(JSON.stringify([uid, msg.channel, msg.id]));
+            const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', key));
+            const id = Array.from(hash.slice(0, 10), byte => byte.toString(16).padStart(2, '0')).join('');
+            storeOutboxMessage({ ...msg, id });
+          }
         }
-        try {
-          const messageRef = await addDoc(collection(db, 'rooms', msg.channel || 'family', 'messages'), {
-            senderId: msg.senderId,
-            senderName: msg.senderName,
-            senderEmoji: msg.senderEmoji || '💬',
-            senderRole: msg.senderRole || 'relative',
-            text: msg.text,
-            isCallLog: !!msg.isCallLog,
-            ts: msg.ts || Date.now(),
-            createdAt: serverTimestamp()
-          });
-          queueChatAlert(messageRef, msg);
-        } catch (error) {
-          remaining.push(msg);
+        const preserved = legacy.filter(msg => msg.senderId !== uid || (msg.channel || 'family').startsWith('dm_'));
+        if (preserved.length !== legacy.length) localStorage.setItem(OUTBOX_KEY, JSON.stringify(preserved));
+        const pending = pendingMessages(uid);
+        updateOutboxBadge(pending);
+        for (const msg of pending) {
+          if (!navigator.onLine || currentUser?.uid !== uid || auth.currentUser?.uid !== uid) break;
+          const sender = currentUser;
+          try {
+            const messageRef = doc(db, 'rooms', msg.channel || 'family', 'messages', msg.id);
+            const saved = await runTransaction(db, async transaction => {
+              if (auth.currentUser?.uid !== uid) throw new Error('Account changed');
+              const existing = await transaction.get(messageRef);
+              if (existing.exists()) return existing.data().senderId === uid;
+              transaction.set(messageRef, {
+                senderId: uid, senderName: sender.name,
+                senderEmoji: sender.emoji, senderRole: sender.role,
+                text: msg.text, isCallLog: !!msg.isCallLog, ts: msg.ts || Date.now(),
+                createdAt: serverTimestamp()
+              });
+              return true;
+            });
+            if (!saved) throw new Error('Message ID already belongs to another account');
+            queueChatAlert(messageRef, msg);
+            localStorage.removeItem(OUTBOX_PREFIX + msg.id);
+          } catch {
+            failed = true;
+          }
+        }
+      } catch {
+        failed = true;
+      } finally {
+        if (currentUser?.uid === uid) {
+          try { updateOutboxBadge(pendingMessages(uid), failed); } catch {}
+        }
+        flushingOutbox = false;
+        if (retryOutbox) {
+          retryOutbox = false;
+          flushOutbox();
         }
       }
-      localStorage.setItem(OUTBOX_KEY, JSON.stringify(remaining));
-      document.getElementById('outboxBadge').classList.toggle('hidden', remaining.length === 0);
     }
 
     window.addEventListener('online', () => {
@@ -1439,66 +1541,35 @@
       presence.refresh();
     });
 
-    async function writeFirestoreMessage(msg) {
-      const roomKey = msg.channel;
-      const messageRef = await addDoc(collection(db, 'rooms', roomKey, 'messages'), {
-        senderId: currentUser.id,
-        senderName: currentUser.name,
-        senderEmoji: currentUser.emoji,
-        senderRole: currentUser.role,
-        text: msg.text,
-        isCallLog: !!msg.isCallLog,
-        ts: msg.ts,
-        createdAt: serverTimestamp()
-      });
-      queueChatAlert(messageRef, msg);
-    }
-
-    async function postMessage(text, isCallLog = false) {
-      if (!currentUser || !text.trim() || (activeChannel !== 'family' && !privatePeerId(activeChannel))) return;
-      const msg = {
-        id: 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        channel: getChannelKey(activeChannel),
-        senderId: currentUser.id,
-        senderName: currentUser.name,
-        senderEmoji: currentUser.emoji,
-        senderRole: currentUser.role,
-        text: text.trim(),
-        isCallLog,
-        ts: Date.now()
-      };
-      try {
-        await writeFirestoreMessage(msg);
-      } catch (error) {
-        const errorCode = error?.code || 'unknown';
-        const errorDetail = error?.message || 'No additional error details were provided.';
-        console.error('Firestore message send failed:', {
-          code: errorCode,
-          message: errorDetail,
-          room: msg.channel,
-          uid: auth.currentUser?.uid || null,
-          senderRole: currentUser?.role || null
-        });
-        const retryable = ['unavailable', 'deadline-exceeded', 'network-request-failed'].includes(errorCode);
-        if (retryable) {
-          queueOutbox(msg);
-        }
-        const list = document.getElementById('messageList');
-        const notice = document.createElement('div');
-        notice.className = 'mx-auto max-w-full rounded-xl px-3 py-2 text-xs break-words ' + (retryable ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700');
-        notice.textContent = (retryable
-          ? 'Message queued, but not yet saved. '
-          : 'Message was not saved. ') + 'Firebase error: ' + errorCode + ' — ' + errorDetail;
-        list.appendChild(notice);
-      }
-    }
-
-    document.getElementById('messageForm').addEventListener('submit', (e) => {
-      e.preventDefault();
+    document.getElementById('messageForm').addEventListener('submit', event => {
+      event.preventDefault();
       scheduleReadReceipt();
       const input = document.getElementById('messageInput');
-      postMessage(input.value);
+      const text = input.value.trim();
+      if (!currentUser || !text || (activeChannel !== 'family' && !privatePeerId(activeChannel))) return;
+      try {
+        storeOutboxMessage({
+          id: doc(collection(db, 'rooms', getChannelKey(activeChannel), 'messages')).id,
+          channel: getChannelKey(activeChannel),
+          senderId: currentUser.uid,
+          senderName: currentUser.name,
+          senderEmoji: currentUser.emoji,
+          senderRole: currentUser.role,
+          text,
+          ts: Date.now()
+        });
+      } catch {
+        const notice = document.createElement('p');
+        notice.className = 'mx-auto rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700';
+        notice.textContent = 'Could not save this message on your device. Your text is still in the message box.';
+        document.getElementById('messageList').appendChild(notice);
+        return;
+      }
       input.value = '';
+      flushOutbox();
+      if ('serviceWorker' in navigator && 'SyncManager' in window) {
+        navigator.serviceWorker.ready.then(reg => reg.sync.register('javier-outbox-sync')).catch(() => {});
+      }
     });
 
     const groupCalls = createGroupCalls({

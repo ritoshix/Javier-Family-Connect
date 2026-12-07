@@ -188,6 +188,17 @@ service cloud.firestore {
             && request.resource.data.messageId > resource.data.messageId));
     }
 
+    function changesOwnReaction() {
+      let uid = request.auth.uid;
+      let before = resource.data.get("reactions", {});
+      let after = request.resource.data.get("reactions", {});
+      return resource.data.get("isCallLog", false) == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["reactions"])
+        && after is map
+        && after.diff(before).affectedKeys().hasOnly([uid])
+        && (!(uid in after) || after[uid] in ["👍", "❤️", "😂", "😮", "😢", "🙏"]);
+    }
+
     match /rooms/{roomId}/messages/{messageId} {
       allow read: if canAccessRoom(roomId);
 
@@ -217,6 +228,8 @@ service cloud.firestore {
         )
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(["text"]);
+
+      allow update: if canWriteRoom(roomId) && changesOwnReaction();
 
       allow delete: if canAccessRoom(roomId)
         && ((roomId == "family" && isAdmin()) ||
