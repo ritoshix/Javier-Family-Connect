@@ -1,6 +1,6 @@
-const APP_BUILD = 29;
-const APP_RELEASE = '1.2.2';
-const APP_NOTES = ["Video calls now use portrait camera tiles when your phone is upright and landscape tiles when it is sideways."];
+const APP_BUILD = 30;
+const APP_RELEASE = '1.2.3';
+const APP_NOTES = ["The installed app can use saved files during a temporary server error."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
@@ -58,6 +58,7 @@ self.addEventListener('fetch', (event) => {
     try {
       const response = await fetch(request, { cache: 'no-cache' });
       if (response.ok) await cache.put(cacheKey, response.clone()).catch(() => {});
+      if (response.status >= 500) return (await cache.match(cacheKey)) || response;
       return response;
     } catch {
       return await cache.match(cacheKey) || Response.error();
