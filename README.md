@@ -74,7 +74,7 @@ The sender's app retries its request on reopening or reconnecting for up to five
 
 ## Emoji reactions and queued messages
 
-Use **React** under a text message in the Family Room or a private chat. Select the same emoji again to remove it. Each person can change only their own reaction. Reactions are visible to everyone who can read the message.
+Use **React** under a text message in the Family Room or a private chat. Open the reaction count to see who chose each emoji. Select the same emoji again to remove it. Each person can change only their own reaction. Reactions are visible to everyone who can read the message.
 
 On the same device and browser profile, reopening the app with the same family account restores queued messages. The app retries when it reconnects and while it is open. Keep the app open long enough to confirm the message appears in chat. Clearing the site's data also clears its local queue.
 

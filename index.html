@@ -297,7 +297,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Call History shows the latest Family Room voice and video calls, who started them, and when."];
+      const releaseNotes = ["Call History shows the latest Family Room voice and video calls, who started them, and when.", "Open the reaction count to see who reacted and which emoji they chose."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -961,6 +961,9 @@
     const presence = createPresence(db, (members, status) => {
       familyPresence = members;
       renderReadReceipts();
+      for (const name of document.querySelectorAll("[data-reaction-uid]")) {
+        name.textContent = reactionMemberName(name.dataset.reactionUid);
+      }
       presenceStatus = status;
       renderPresenceBar();
     });
@@ -1351,23 +1354,48 @@
 
     const messageEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
+    function reactionMemberName(uid) {
+      if (uid === currentUser?.uid) return 'You';
+      return familyPresence.find(member => member.uid === uid)?.displayName || 'Family member';
+    }
+
     function renderReactions(message, roomKey) {
-      const reactions = Object.values(message.reactions || {});
+      const reactions = Object.entries(message.reactions || {});
       const own = message.reactions?.[currentUser.uid];
       const picker = document.createElement('details');
       picker.className = 'mt-0.5 max-w-full px-1 text-xs';
+      picker.dataset.reactionMessage = message.id;
       const summary = document.createElement('summary');
       summary.className = 'cursor-pointer rounded-full px-2 py-1 text-slate-600';
       summary.setAttribute('aria-label', 'React to message');
       summary.textContent = messageEmojis.map(emoji => {
-        const count = reactions.filter(reaction => reaction === emoji).length;
+        const count = reactions.filter(([, reaction]) => reaction === emoji).length;
         return count ? `${emoji} ${count}` : '';
       }).filter(Boolean).join(' · ') || '☺ React';
       const choices = document.createElement('div');
       choices.className = 'flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1';
       const error = document.createElement('p');
       error.setAttribute('role', 'status');
-      picker.append(summary, choices, error);
+      picker.append(summary);
+      if (reactions.length) {
+        const people = document.createElement('ul');
+        people.setAttribute('aria-label', 'People who reacted');
+        people.className = 'mb-1 max-h-36 overflow-y-auto rounded-xl border border-slate-200 bg-white px-2 py-1';
+        for (const [uid, emoji] of reactions) {
+          const row = document.createElement('li');
+          row.className = 'flex gap-2 py-1';
+          const icon = document.createElement('span');
+          icon.textContent = emoji;
+          const name = document.createElement('span');
+          name.className = 'min-w-0 break-words';
+          name.dataset.reactionUid = uid;
+          name.textContent = reactionMemberName(uid);
+          row.append(icon, name);
+          people.append(row);
+        }
+        picker.append(people);
+      }
+      picker.append(choices, error);
       for (const emoji of messageEmojis) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -1377,12 +1405,15 @@
         button.addEventListener('click', async () => {
           const uid = currentUser?.uid;
           if (!uid || uid !== auth.currentUser?.uid) return;
+          picker.open = false;
           try {
             await updateDoc(doc(db, 'rooms', roomKey, 'messages', message.id),
               new FieldPath('reactions', uid), own === emoji ? deleteField() : emoji);
-            picker.open = false;
           } catch {
-            if (picker.isConnected) error.textContent = 'Could not save reaction.';
+            if (picker.isConnected) {
+              picker.open = true;
+              error.textContent = 'Could not save reaction.';
+            }
             else if (currentUser?.uid === uid && roomHistory?.roomKey === roomKey) showReactionError();
           }
         });
@@ -1403,6 +1434,8 @@
       const list = document.getElementById('messageList');
       const msgs = activeFirestoreMessages;
       const oldOffset = list.scrollHeight - list.scrollTop;
+      const openReactions = new Set([...list.querySelectorAll('details[open][data-reaction-message]')]
+        .map(picker => picker.dataset.reactionMessage));
       list.innerHTML = '';
 
       if (msgs.length === 0) {
@@ -1428,7 +1461,9 @@
         `;
         const roomKey = roomHistory?.roomKey;
         if (currentUser && !m.isCallLog && (roomKey === 'family' || privatePeerId(roomKey || ''))) {
-          row.append(renderReactions(m, roomKey));
+          const picker = renderReactions(m, roomKey);
+          picker.open = openReactions.has(m.id);
+          row.append(picker);
         }
         if (isMine && !m.isCallLog && roomHistory?.unsubscribeReceipts) {
           const receipt = document.createElement('div');
