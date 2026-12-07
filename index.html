@@ -199,6 +199,7 @@
     </div>
 
     <p id="typingIndicator" role="status" class="hidden px-1 text-xs text-slate-600"></p>
+    <ul id="mentionSuggestions" aria-label="Mention a family member" class="hidden max-h-40 overflow-y-auto rounded-xl border border-slate-200 bg-white"></ul>
     <form id="messageForm" class="flex items-center gap-2">
       <input id="messageInput" type="text" maxlength="5000" autocomplete="off"
         placeholder="Send a message to family..."
@@ -209,7 +210,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="33">1.2.6</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="34">1.2.7</span>
     </p>
   </footer>
 
@@ -298,7 +299,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["See who is typing in the Family Room and private chats.", "Voice and video call controls now use compact icons."];
+      const releaseNotes = ["Type @ to pick a family member and highlight their name in a message."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -495,6 +496,7 @@
 
     function clearFamilySession() {
       stopTyping();
+      closeMentions();
       watchTyping(null);
       currentUser = null;
       callHistoryDialog.close();
@@ -962,7 +964,13 @@
     let familyPresence = [];
     let presenceStatus = 'idle';
     const presence = createPresence(db, (members, status) => {
+      const oldNames = JSON.stringify(familyPresence.map(member => [member.uid, member.displayName]));
       familyPresence = members;
+      const newNames = JSON.stringify(members.map(member => [member.uid, member.displayName]));
+      if (oldNames !== newNames) {
+        if (document.activeElement === messageInput) updateMentions();
+        if (activeFirestoreMessages.some(message => message.text.includes('@'))) renderMessages(true);
+      }
       renderTyping();
       renderReadReceipts();
       for (const name of document.querySelectorAll("[data-reaction-uid]")) {
@@ -1083,6 +1091,7 @@
     function selectChannel(channelId) {
       if (activeChannel === channelId) return;
       activeChannel = channelId;
+      closeMentions();
       updateActiveChannelHeader();
       renderChannels();
       subscribeToActiveRoom();
@@ -1464,9 +1473,10 @@
               : m.isCallLog
               ? 'bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-bl-sm'
               : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
-          }">${escapeHtml(m.text)}</div>
+          }"></div>
         `;
         const roomKey = roomHistory?.roomKey;
+        row.querySelector('[data-message-bubble]').append(formatMentionText(m.text, roomKey));
         if (currentUser && !m.isCallLog && (roomKey === 'family' || privatePeerId(roomKey || ''))) {
           const picker = renderReactions(m, roomKey);
           picker.open = openReactions.has(m.id);
@@ -1647,6 +1657,105 @@
 
     const typingIndicator = document.getElementById('typingIndicator');
     const messageInput = document.getElementById('messageInput');
+    const mentionSuggestions = document.getElementById('mentionSuggestions');
+
+    function mentionNames(room, includeSelf = false) {
+      if (!currentUser || !room) return [];
+      const peer = privatePeerId(room);
+      const names = familyPresence
+        .filter(member => (includeSelf || member.uid !== currentUser.uid) &&
+          (room === 'family' || (peer && member.uid === peer)))
+        .map(member => member.displayName?.trim()).filter(Boolean);
+      if (includeSelf && (room === 'family' || peer)) names.push(currentUser.name.trim());
+      return [...new Set(names)];
+    }
+
+    function formatMentionText(text, room) {
+      const fragment = document.createDocumentFragment();
+      const names = mentionNames(room, true).sort((a, b) => b.length - a.length);
+      if (!text.includes('@') || !names.length) {
+        fragment.append(text);
+        return fragment;
+      }
+      const alternatives = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      const pattern = new RegExp(`(^|[^\\p{L}\\p{N}_@])(@(?:${alternatives}))(?=$|[^\\p{L}\\p{N}_])`, 'giu');
+      let end = 0;
+      for (const match of text.matchAll(pattern)) {
+        const start = match.index + match[1].length;
+        fragment.append(text.slice(end, start));
+        const tag = document.createElement('strong');
+        tag.className = 'font-bold underline underline-offset-2';
+        tag.textContent = match[2];
+        fragment.append(tag);
+        end = start + match[2].length;
+      }
+      fragment.append(text.slice(end));
+      return fragment;
+    }
+
+    function closeMentions() {
+      mentionSuggestions.classList.add('hidden');
+      mentionSuggestions.replaceChildren();
+    }
+
+    function updateMentions() {
+      closeMentions();
+      if (document.activeElement !== messageInput || messageInput.selectionStart !== messageInput.selectionEnd) return;
+      const caret = messageInput.selectionStart;
+      const match = /(?:^|[^\p{L}\p{N}_@])@([^@\n]*)$/u.exec(messageInput.value.slice(0, caret));
+      if (!match) return;
+      const start = caret - match[1].length - 1;
+      const typed = match[1].toLocaleLowerCase();
+      const names = mentionNames(getChannelKey(activeChannel))
+        .filter(name => name.toLocaleLowerCase().startsWith(typed)).slice(0, 8);
+      for (const name of names) {
+        const replacement = `@${name} `;
+        if (messageInput.value.length - (caret - start) + replacement.length > messageInput.maxLength) continue;
+        const row = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'w-full px-3 py-2 text-left text-sm text-indigo-700 hover:bg-indigo-50 focus:bg-indigo-50';
+        button.textContent = `@${name}`;
+        button.addEventListener('pointerdown', event => event.preventDefault());
+        button.addEventListener('click', () => {
+          messageInput.setRangeText(replacement, start, caret, 'end');
+          messageInput.focus();
+          messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+          closeMentions();
+        });
+        row.append(button);
+        mentionSuggestions.append(row);
+      }
+      mentionSuggestions.classList.toggle('hidden', !mentionSuggestions.childElementCount);
+    }
+
+    messageInput.addEventListener('input', updateMentions);
+    messageInput.addEventListener('click', updateMentions);
+    messageInput.addEventListener('keydown', event => {
+      if (mentionSuggestions.classList.contains('hidden')) return;
+      if (event.key === 'Escape') closeMentions();
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        mentionSuggestions.querySelector('button')?.focus();
+      }
+    });
+    mentionSuggestions.addEventListener('keydown', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (event.key === 'Escape') {
+        closeMentions();
+        messageInput.focus();
+      } else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+        event.preventDefault();
+        const row = button.parentElement;
+        const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
+        (next?.querySelector('button') || messageInput).focus();
+      }
+    });
+    document.getElementById('messageForm').parentElement.addEventListener('focusout', event => {
+      if (event.relatedTarget !== messageInput && !mentionSuggestions.contains(event.relatedTarget)) closeMentions();
+    });
+
     const typingLifetime = 8_000;
     let typingRoom;
     let typingMembers = [];
@@ -1737,6 +1846,7 @@
         return;
       }
       input.value = '';
+      closeMentions();
       flushOutbox();
       if ('serviceWorker' in navigator && 'SyncManager' in window) {
         navigator.serviceWorker.ready.then(reg => reg.sync.register('javier-outbox-sync')).catch(() => {});

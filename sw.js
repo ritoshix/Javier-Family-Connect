@@ -1,6 +1,6 @@
-const APP_BUILD = 33;
-const APP_RELEASE = '1.2.6';
-const APP_NOTES = ["See who is typing in the Family Room and private chats.", "Voice and video call controls now use compact icons."];
+const APP_BUILD = 34;
+const APP_RELEASE = '1.2.7';
+const APP_NOTES = ["Type @ to pick a family member and highlight their name in a message."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
