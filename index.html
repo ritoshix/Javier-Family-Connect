@@ -185,19 +185,20 @@
         <span id="activeChannelPresence" class="text-[11px] text-emerald-600 font-medium truncate"></span>
         <span id="outboxBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Queued offline</span>
       </div>
-      <div id="familyCallActions" class="grid w-full grid-cols-2 gap-2 sm:w-auto sm:grid-cols-3">
-        <button type="button" id="startVoiceCallBtn"
-          class="flex min-w-0 items-center justify-center gap-1.5 px-2 py-2 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold transition">
-          <span>📞</span><span>Voice Call</span>
+      <div id="familyCallActions" class="flex flex-wrap items-center gap-2">
+        <button type="button" id="startVoiceCallBtn" aria-label="Voice call" title="Voice call"
+          class="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold transition">
+          <span aria-hidden="true" class="text-lg leading-none">📞</span>
         </button>
-        <button type="button" id="startVideoCallBtn"
-          class="flex min-w-0 items-center justify-center gap-1.5 px-2 py-2 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition">
-          <span>📹</span><span>Video Call</span>
+        <button type="button" id="startVideoCallBtn" aria-label="Video call" title="Video call"
+          class="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition">
+          <span aria-hidden="true" class="text-lg leading-none">📹</span>
         </button>
-        <button type="button" id="openCallHistory" class="col-span-2 rounded-full bg-slate-100 px-2 py-2 text-xs font-bold text-slate-700 sm:col-span-1">Call History</button>
+        <button type="button" id="openCallHistory" class="rounded-full bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">Call History</button>
       </div>
     </div>
 
+    <p id="typingIndicator" role="status" class="hidden px-1 text-xs text-slate-600"></p>
     <form id="messageForm" class="flex items-center gap-2">
       <input id="messageInput" type="text" maxlength="5000" autocomplete="off"
         placeholder="Send a message to family..."
@@ -208,7 +209,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="32">1.2.5</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="33">1.2.6</span>
     </p>
   </footer>
 
@@ -297,7 +298,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Call History shows the latest Family Room voice and video calls, who started them, and when.", "Open the reaction count to see who reacted and which emoji they chose."];
+      const releaseNotes = ["See who is typing in the Family Room and private chats.", "Voice and video call controls now use compact icons."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -362,7 +363,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
     import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, updateProfile, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, updateDoc, FieldPath, deleteField, writeBatch, runTransaction, collection, query, where, getDocs, onSnapshot, orderBy, limit, startAfter, endAt, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, FieldPath, deleteField, writeBatch, runTransaction, collection, query, where, getDocs, onSnapshot, orderBy, limit, startAfter, endAt, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
     import { firebaseConfig, FAMILY_ADMIN_EMAIL } from "./firebase-config.js";
     import { createPresence, FAMILY_ROLES, familyRoleDetails, isActiveProfile, rosterFields } from "./presence.js";
     import { createGroupCalls } from "./group-call.js";
@@ -493,6 +494,8 @@
     authSignOutBtn.addEventListener('click', signOutFamilyAccount);
 
     function clearFamilySession() {
+      stopTyping();
+      watchTyping(null);
       currentUser = null;
       callHistoryDialog.close();
       callHistoryList.replaceChildren();
@@ -960,6 +963,7 @@
     let presenceStatus = 'idle';
     const presence = createPresence(db, (members, status) => {
       familyPresence = members;
+      renderTyping();
       renderReadReceipts();
       for (const name of document.querySelectorAll("[data-reaction-uid]")) {
         name.textContent = reactionMemberName(name.dataset.reactionUid);
@@ -1102,6 +1106,9 @@
     }
 
     function subscribeToActiveRoom() {
+      stopTyping();
+      watchTyping(currentUser && (activeChannel === 'family' || privatePeerId(activeChannel))
+        ? getChannelKey(activeChannel) : null);
       unsubscribeRoomMessages?.();
       unsubscribeRoomMessages = null;
       roomHistory?.unsubscribeReceipts?.();
@@ -1638,8 +1645,75 @@
       presence.refresh();
     });
 
+    const typingIndicator = document.getElementById('typingIndicator');
+    const messageInput = document.getElementById('messageInput');
+    const typingLifetime = 8_000;
+    let typingRoom;
+    let typingMembers = [];
+    let unsubscribeTyping;
+    let typingExpiryTimer;
+    let localTyping;
+    let localTypingTimer;
+
+    function renderTyping() {
+      clearTimeout(typingExpiryTimer);
+      const now = Date.now();
+      const active = typingMembers.filter(member => member.until > now && member.uid !== currentUser?.uid);
+      const names = active.map(member => reactionMemberName(member.uid));
+      typingIndicator.textContent = names.length === 1 ? `${names[0]} is typing…`
+        : names.length > 1 ? `${new Intl.ListFormat().format(names)} are typing…` : '';
+      typingIndicator.classList.toggle('hidden', !names.length);
+      if (active.length) {
+        typingExpiryTimer = setTimeout(renderTyping, Math.min(...active.map(member => member.until)) - now);
+      }
+    }
+
+    function watchTyping(room) {
+      unsubscribeTyping?.();
+      unsubscribeTyping = null;
+      typingRoom = room;
+      typingMembers = [];
+      renderTyping();
+      if (!room) return;
+      unsubscribeTyping = onSnapshot(collection(db, 'rooms', room, 'typing'), snapshot => {
+        typingMembers = snapshot.docs.map(item => ({
+          uid: item.id,
+          until: (item.data().updatedAt?.toMillis() || 0) + typingLifetime
+        }));
+        renderTyping();
+      }, () => {
+        typingMembers = [];
+        renderTyping();
+      });
+    }
+
+    function stopTyping() {
+      clearTimeout(localTypingTimer);
+      const writing = localTyping;
+      localTyping = null;
+      if (writing && auth.currentUser?.uid === writing.uid) deleteDoc(writing.ref).catch(() => {});
+    }
+
+    messageInput.addEventListener('input', () => {
+      const uid = currentUser?.uid;
+      if (!typingRoom || !uid || auth.currentUser?.uid !== uid ||
+          !navigator.onLine || document.hidden || !messageInput.value.trim()) {
+        stopTyping();
+        return;
+      }
+      const now = Date.now();
+      clearTimeout(localTypingTimer);
+      localTypingTimer = setTimeout(stopTyping, 4_000);
+      if (localTyping && now - localTyping.sentAt < 3_000) return;
+      const ref = doc(db, 'rooms', typingRoom, 'typing', uid);
+      localTyping = { ref, uid, sentAt: now };
+      setDoc(ref, { updatedAt: serverTimestamp() }).catch(() => {});
+    });
+    messageInput.addEventListener('blur', stopTyping);
+
     document.getElementById('messageForm').addEventListener('submit', event => {
       event.preventDefault();
+      stopTyping();
       scheduleReadReceipt();
       const input = document.getElementById('messageInput');
       const text = input.value.trim();
@@ -1677,6 +1751,7 @@
     });
 
     document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopTyping();
       presence.refresh();
       if (currentUser && document.visibilityState === 'visible') {
         scheduleReadReceipt();

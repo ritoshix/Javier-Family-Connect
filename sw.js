@@ -1,6 +1,6 @@
-const APP_BUILD = 32;
-const APP_RELEASE = '1.2.5';
-const APP_NOTES = ["Call History shows the latest Family Room voice and video calls, who started them, and when.", "Open the reaction count to see who reacted and which emoji they chose."];
+const APP_BUILD = 33;
+const APP_RELEASE = '1.2.6';
+const APP_NOTES = ["See who is typing in the Family Room and private chats.", "Voice and video call controls now use compact icons."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

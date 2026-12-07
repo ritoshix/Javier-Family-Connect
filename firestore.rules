@@ -175,6 +175,14 @@ service cloud.firestore {
         && receipt.messageAt == get(/databases/$(database)/documents/rooms/$(roomId)/messages/$(receipt.messageId)).data.createdAt;
     }
 
+    match /rooms/{roomId}/typing/{memberId} {
+      allow list: if canWriteRoom(roomId);
+      allow create, update: if canWriteRoom(roomId) && request.auth.uid == memberId
+        && request.resource.data.keys().hasOnly(["updatedAt"])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if canWriteRoom(roomId) && request.auth.uid == memberId;
+    }
+
     match /rooms/{roomId}/readReceipts/{readerId} {
       allow read: if canUseReadReceipts(roomId);
       allow create: if canUseReadReceipts(roomId)

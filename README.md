@@ -72,6 +72,10 @@ After Firestore confirms a message was saved, the sender's app asks Vercel to se
 
 The sender's app retries its request on reopening or reconnecting for up to five minutes after saving. If the sender closes the app before it can queue the request, the saved chat message may have no alert. Vercel and Firestore usage count toward their respective free quotas.
 
+## Typing indicators
+
+The Family Room and private chats show who is typing. The indicator clears when the person stops, sends, or leaves the chat. Typing signals store only a timestamp.
+
 ## Emoji reactions and queued messages
 
 Use **React** under a text message in the Family Room or a private chat. Open the reaction count to see who chose each emoji. Select the same emoji again to remove it. Each person can change only their own reaction. Reactions are visible to everyone who can read the message.
