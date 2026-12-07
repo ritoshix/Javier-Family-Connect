@@ -185,7 +185,7 @@
         <span id="activeChannelPresence" class="text-[11px] text-emerald-600 font-medium truncate"></span>
         <span id="outboxBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Queued offline</span>
       </div>
-      <div id="familyCallActions" class="grid w-full grid-cols-2 gap-2 sm:w-auto">
+      <div id="familyCallActions" class="grid w-full grid-cols-2 gap-2 sm:w-auto sm:grid-cols-3">
         <button type="button" id="startVoiceCallBtn"
           class="flex min-w-0 items-center justify-center gap-1.5 px-2 py-2 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold transition">
           <span>📞</span><span>Voice Call</span>
@@ -194,6 +194,7 @@
           class="flex min-w-0 items-center justify-center gap-1.5 px-2 py-2 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition">
           <span>📹</span><span>Video Call</span>
         </button>
+        <button type="button" id="openCallHistory" class="col-span-2 rounded-full bg-slate-100 px-2 py-2 text-xs font-bold text-slate-700 sm:col-span-1">Call History</button>
       </div>
     </div>
 
@@ -207,7 +208,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="31">1.2.4</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="32">1.2.5</span>
     </p>
   </footer>
 
@@ -266,8 +267,20 @@
     </div>
   </div>
 
+  <dialog id="callHistoryDialog" aria-labelledby="callHistoryTitle"
+    class="m-auto max-h-[80dvh] w-11/12 max-w-md overflow-y-auto rounded-2xl bg-white p-4 text-slate-900 shadow-xl backdrop:bg-slate-950/60">
+    <div class="flex items-center justify-between gap-3">
+      <h2 id="callHistoryTitle" class="text-lg font-bold">Call History</h2>
+      <form method="dialog">
+        <button autofocus class="rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold">Close</button>
+      </form>
+    </div>
+    <p id="callHistoryStatus" role="status" class="mt-3 text-sm text-slate-600"></p>
+    <ol id="callHistoryList" class="mt-2 divide-y divide-slate-200"></ol>
+  </dialog>
+
   <dialog id="appUpdateDialog" aria-labelledby="appUpdateTitle" aria-describedby="appUpdateDetails"
-    class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/70">
+    class="m-auto w-11/12 max-w-sm rounded-3xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/70">
     <h2 id="appUpdateTitle" class="text-lg font-bold"></h2>
     <p id="appUpdateDetails" class="mt-2 text-sm leading-relaxed text-slate-600"></p>
     <section id="appUpdateChanges" hidden class="mt-4">
@@ -284,7 +297,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Unsent chat messages are saved on your device and retried when the app reconnects.", "React to messages with emoji in the Family Room and private chats."];
+      const releaseNotes = ["Call History shows the latest Family Room voice and video calls, who started them, and when."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -481,6 +494,8 @@
 
     function clearFamilySession() {
       currentUser = null;
+      callHistoryDialog.close();
+      callHistoryList.replaceChildren();
       document.getElementById('outboxBadge').classList.add('hidden');
       setAlertsState('off');
       presence.stop();
@@ -1286,6 +1301,53 @@
     window.addEventListener('focus', scheduleReadReceipt);
     window.addEventListener('pageshow', scheduleReadReceipt);
     document.getElementById('appUpdateDialog').addEventListener('close', scheduleReadReceipt);
+    const callHistoryDialog = document.getElementById('callHistoryDialog');
+    const callHistoryList = document.getElementById('callHistoryList');
+    const callHistoryStatus = document.getElementById('callHistoryStatus');
+    let stopCallHistory;
+
+    document.getElementById('openCallHistory').addEventListener('click', () => {
+      const uid = currentUser?.uid;
+      if (!uid || auth.currentUser?.uid !== uid) return;
+      stopCallHistory?.();
+      callHistoryList.replaceChildren();
+      callHistoryStatus.textContent = 'Loading call history…';
+      callHistoryDialog.showModal();
+      stopCallHistory = onSnapshot(
+        query(collection(db, 'groupCallHistory'), orderBy('startedAt', 'desc'), limit(25)),
+        { includeMetadataChanges: true },
+        snapshot => {
+          if (!callHistoryDialog.open || currentUser?.uid !== uid) return;
+          callHistoryStatus.textContent = snapshot.metadata.fromCache
+            ? (snapshot.empty ? 'Connect to load call history.' : 'Showing saved call history.')
+            : snapshot.empty ? 'New Family Room calls will appear here.' : '';
+          callHistoryList.replaceChildren(...snapshot.docs.map(item => {
+            const call = item.data();
+            const row = document.createElement('li');
+            row.className = 'py-3';
+            const title = document.createElement('p');
+            title.className = 'text-sm font-semibold';
+            title.textContent = call.videoMode ? 'Video call' : 'Voice call';
+            const details = document.createElement('p');
+            details.className = 'break-words text-sm text-slate-600';
+            details.textContent = `Started by ${call.callerName} · ${call.startedAt.toDate().toLocaleString()}`;
+            row.append(title, details);
+            return row;
+          }));
+        },
+        () => {
+          if (callHistoryDialog.open && currentUser?.uid === uid) {
+            callHistoryStatus.textContent = 'Could not load call history. Close and try again.';
+          }
+        }
+      );
+    });
+    callHistoryDialog.addEventListener('close', () => {
+      stopCallHistory?.();
+      stopCallHistory = null;
+      callHistoryList.replaceChildren();
+      scheduleReadReceipt();
+    });
 
     const messageEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 

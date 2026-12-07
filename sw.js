@@ -1,6 +1,6 @@
-const APP_BUILD = 31;
-const APP_RELEASE = '1.2.4';
-const APP_NOTES = ["Unsent chat messages are saved on your device and retried when the app reconnects.", "React to messages with emoji in the Family Room and private chats."];
+const APP_BUILD = 32;
+const APP_RELEASE = '1.2.5';
+const APP_NOTES = ["Call History shows the latest Family Room voice and video calls, who started them, and when."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

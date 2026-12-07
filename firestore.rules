@@ -279,6 +279,10 @@ service cloud.firestore {
           resource.data.get("calleeId", "") == request.auth.uid);
     }
 
+    match /groupCallHistory/{callId} {
+      allow list: if isActiveMember() && request.query.limit <= 25;
+    }
+
     match /groupCallSignals/family {
       allow get: if isActiveMember();
     }

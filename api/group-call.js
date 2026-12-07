@@ -76,6 +76,8 @@ async function updateGroup(db, uid, body, profileRef) {
       const sameStart = existing.callId === callId && validMember;
       return { status: sameStart ? 204 : 409 };
     }
+    const history = action === 'startCall' ? db.collection('groupCallHistory').doc(callId) : null;
+    if (history && (await transaction.get(history)).exists) return { status: 409 };
     if (action !== 'startCall' && (!usable || existing.callId !== callId)) return { status: 410 };
     if (['leaveCall', 'renewCall'].includes(action) && !validMember) return { status: 403 };
 
@@ -112,6 +114,11 @@ async function updateGroup(db, uid, body, profileRef) {
       ? Math.max(...live.map(entry => entry.validUntil instanceof Date ? entry.validUntil.getTime() : entry.validUntil.toMillis()))
       : Math.min(now + rejoinMs, current.hardExpiresAt);
     transaction.set(group, { ...current, members, expiresAt });
+    if (history) {
+      transaction.create(history, {
+        startedAt: FieldValue.serverTimestamp(), callerName: name, videoMode
+      });
+    }
     return { status: 204, started: action === 'startCall' ? current : null };
   });
 }

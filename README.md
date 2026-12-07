@@ -89,6 +89,8 @@ The footer shows the version currently loaded. The app shows a short notice with
 
 A Family Room call supports up to four accounts at once. The top banner shows the active call and the current participant count. **Minimize** keeps the connection open while you read chat. **Leave call** ends only your connection. Use **Rejoin** while the call is still active. The room remains available briefly after the last person leaves. The server writes join and leave events to the Family Room and expires disconnected sessions after 90 seconds. Newer sessions replace older sessions for the same account.
 
+**Call History** shows the latest 25 Family Room calls started since v1.2.5, with call type, initiator, and start time. Only approved family members can read the list.
+
 The authenticated Vercel endpoint alerts other approved accounts and creates separate WebRTC connections between pairs of current participants. Only those two accounts can read each pair's signaling data. Four-person video uses more bandwidth than a two-person call. Direct connections use STUN by default. Some carriers or restrictive networks require a TURN relay. To enable it, configure the Vercel Production variables `TURN_URLS` and `TURN_SHARED_SECRET` for a coturn-compatible relay. The server generates time-limited credentials. A TURN provider may charge separately.
 
 Messages have a short chime and incoming group calls have a separate ringtone while the app is visible and you have interacted with it. Phone settings control the sound of background Web Push notifications.
