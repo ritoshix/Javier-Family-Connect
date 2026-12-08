@@ -210,7 +210,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="34">1.2.7</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="35">1.2.8</span>
     </p>
   </footer>
 
@@ -299,7 +299,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Type @ to pick a family member and highlight their name in a message."];
+      const releaseNotes = ["See unread badges on the Family Room tab and private chat buttons."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -499,6 +499,8 @@
       closeMentions();
       watchTyping(null);
       currentUser = null;
+      watchUnreadRooms();
+      renderChannels();
       callHistoryDialog.close();
       callHistoryList.replaceChildren();
       document.getElementById('outboxBadge').classList.add('hidden');
@@ -554,6 +556,7 @@
       if (previous) return;
 
       authGate.classList.add('hidden');
+      watchUnreadRooms();
       presence.start(firebaseUser.uid);
       checkPushBanner();
       groupCalls.start(firebaseUser.uid);
@@ -977,6 +980,7 @@
         name.textContent = reactionMemberName(name.dataset.reactionUid);
       }
       presenceStatus = status;
+      watchUnreadRooms();
       renderPresenceBar();
     });
 
@@ -1022,6 +1026,7 @@
           pill.title = `Open private chat with ${displayName}`;
           pill.setAttribute('aria-label', `${displayName}, ${role.label}, ${detail.textContent}. Open private chat`);
           pill.addEventListener('click', () => selectChannel(privateRoom));
+          addUnreadBadge(pill, privateRoom);
         }
         container.appendChild(pill);
       }
@@ -1109,6 +1114,7 @@
         }`;
         button.textContent = `${channel.emoji} ${channel.label}`;
         button.addEventListener('click', () => selectChannel(channel.id));
+        if (channel.id === 'family') addUnreadBadge(button, 'family');
         bar.appendChild(button);
       });
       updateActiveChannelHeader();
@@ -1208,6 +1214,86 @@
         first.messageAt.nanoseconds - second.messageAt.nanoseconds;
       if (timeOrder || first.messageId === second.messageId) return timeOrder;
       return first.messageId > second.messageId ? 1 : -1;
+    }
+
+    const unreadRooms = new Map();
+    const unreadWindow = 25;
+
+    function addUnreadBadge(button, room) {
+      button.dataset.unreadBaseLabel = button.getAttribute('aria-label') || button.textContent.trim();
+      const badge = document.createElement('span');
+      badge.setAttribute('aria-hidden', 'true');
+      badge.dataset.unreadRoom = room;
+      badge.className = 'ml-1 inline-flex min-w-5 justify-center rounded-full bg-amber-300 px-1.5 text-[10px] font-bold text-slate-900';
+      button.append(badge);
+      paintUnreadBadge(badge);
+    }
+
+    function paintUnreadBadge(badge) {
+      const state = unreadRooms.get(badge.dataset.unreadRoom);
+      const count = state?.receiptLoaded && state.messages
+        ? state.messages.filter(position => compareReadPositions(position, state.receipt) > 0).length
+        : 0;
+      badge.classList.toggle('hidden', !count);
+      const label = count === unreadWindow ? `${count}+` : String(count);
+      badge.textContent = count ? label : '';
+      const button = badge.parentElement;
+      const baseLabel = button?.dataset.unreadBaseLabel || button?.getAttribute('aria-label');
+      if (baseLabel) {
+        button.dataset.unreadBaseLabel = baseLabel;
+        button.setAttribute('aria-label', count ? `${baseLabel}. ${label} unread` : baseLabel);
+      }
+    }
+
+    function watchUnreadRooms() {
+      const uid = currentUser?.uid;
+      const rooms = new Set();
+      if (uid && auth.currentUser?.uid === uid) {
+        rooms.add('family');
+        for (const member of familyPresence) {
+          if (member.uid === uid) continue;
+          const room = makePrivateRoom(member.uid);
+          if (room) rooms.add(room);
+        }
+      }
+      for (const [room, state] of unreadRooms) {
+        if (rooms.has(room) && state.uid === uid) continue;
+        state.stopMessages();
+        state.stopReceipt();
+        unreadRooms.delete(room);
+      }
+      for (const room of rooms) {
+        if (unreadRooms.has(room)) continue;
+        const state = { uid };
+        unreadRooms.set(room, state);
+        const refresh = () => {
+          if (unreadRooms.get(room) !== state) return;
+          for (const badge of document.querySelectorAll('[data-unread-room]')) {
+            if (badge.dataset.unreadRoom === room) paintUnreadBadge(badge);
+          }
+        };
+        state.stopMessages = onSnapshot(
+          query(collection(db, 'rooms', room, 'messages'), orderBy('createdAt', 'desc'), limit(unreadWindow)),
+          snapshot => {
+            state.messages = snapshot.docs.flatMap(item => {
+              const message = item.data();
+              return message.createdAt && message.senderId !== uid && !message.isCallLog
+                ? [{ messageAt: message.createdAt, messageId: item.id }] : [];
+            });
+            refresh();
+          },
+          () => { state.messages = null; refresh(); }
+        );
+        state.stopReceipt = onSnapshot(doc(db, 'rooms', room, 'readReceipts', uid),
+          { includeMetadataChanges: true },
+          snapshot => {
+            state.receiptLoaded = snapshot.exists() || !snapshot.metadata.fromCache;
+            state.receipt = snapshot.data();
+            refresh();
+          },
+          () => { state.receiptLoaded = false; refresh(); }
+        );
+      }
     }
 
     function watchReadReceipts(history) {

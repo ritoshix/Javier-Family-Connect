@@ -72,6 +72,10 @@ After Firestore confirms a message was saved, the sender's app asks Vercel to se
 
 The sender's app retries its request on reopening or reconnecting for up to five minutes after saving. If the sender closes the app before it can queue the request, the saved chat message may have no alert. Vercel and Firestore usage count toward their respective free quotas.
 
+## Unread badges
+
+The Family Room tab and private chat buttons show unread messages from other people. Badges use the latest 25 messages per room and follow the signed-in account’s saved read position.
+
 ## Typing indicators
 
 The Family Room and private chats show who is typing. The indicator clears when the person stops, sends, or leaves the chat. Typing signals store only a timestamp.

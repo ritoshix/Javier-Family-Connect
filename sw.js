@@ -1,6 +1,6 @@
-const APP_BUILD = 34;
-const APP_RELEASE = '1.2.7';
-const APP_NOTES = ["Type @ to pick a family member and highlight their name in a message."];
+const APP_BUILD = 35;
+const APP_RELEASE = '1.2.8';
+const APP_NOTES = ["See unread badges on the Family Room tab and private chat buttons."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
