@@ -183,7 +183,6 @@
       <div class="flex items-center gap-2 min-w-0">
         <span id="activeChannelLabel" class="text-xs font-semibold text-slate-700 truncate">Family Room</span>
         <span id="activeChannelPresence" class="text-[11px] text-emerald-600 font-medium truncate"></span>
-        <span id="outboxBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Queued offline</span>
       </div>
       <div id="familyCallActions" class="flex flex-wrap items-center gap-2">
         <button type="button" id="startVoiceCallBtn" aria-label="Voice call" title="Voice call"
@@ -198,6 +197,12 @@
       </div>
     </div>
 
+    <div id="chatStatusBar" class="hidden flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs">
+      <span id="chatConnectionStatus" role="status" class="text-slate-600"></span>
+      <button id="retryChat" type="button" class="hidden font-semibold text-indigo-700 underline">Reconnect</button>
+      <span id="outboxBadge" role="status" class="text-amber-800"></span>
+      <button id="retryOutboxButton" type="button" class="hidden font-semibold text-indigo-700 underline">Retry send</button>
+    </div>
     <p id="typingIndicator" role="status" class="hidden px-1 text-xs text-slate-600"></p>
     <ul id="mentionSuggestions" aria-label="Mention a family member" class="hidden max-h-40 overflow-y-auto rounded-xl border border-slate-200 bg-white"></ul>
     <form id="messageForm" class="flex items-center gap-2">
@@ -210,7 +215,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="35">1.2.8</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="36">1.2.9</span>
     </p>
   </footer>
 
@@ -299,7 +304,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["See unread badges on the Family Room tab and private chat buttons."];
+      const releaseNotes = ["Chat shows when it is offline or reconnecting, and queued messages show when they are sending or need a retry."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -503,7 +508,7 @@
       renderChannels();
       callHistoryDialog.close();
       callHistoryList.replaceChildren();
-      document.getElementById('outboxBadge').classList.add('hidden');
+      updateOutboxBadge([]);
       setAlertsState('off');
       presence.stop();
       groupCalls.stop();
@@ -512,6 +517,7 @@
       unsubscribeRoomMessages = null;
       roomHistory?.unsubscribeReceipts?.();
       roomHistory = null;
+      renderChatConnection();
       olderMessagesBtn.classList.add('hidden');
       activeFirestoreMessages = [];
       renderMessages();
@@ -1128,6 +1134,7 @@
       unsubscribeRoomMessages = null;
       roomHistory?.unsubscribeReceipts?.();
       roomHistory = null;
+      renderChatConnection();
       olderMessagesBtn.classList.add('hidden');
       olderMessagesBtn.disabled = false;
       activeFirestoreMessages = [];
@@ -1149,8 +1156,13 @@
       const messagesQuery = query(history.messages, orderBy('createdAt', 'desc'),
         boundary ? endAt(boundary) : limit(MESSAGE_PAGE_SIZE));
       let haveSnapshot = false;
-      unsubscribeRoomMessages = onSnapshot(messagesQuery, snapshot => {
+      history.boundary = boundary;
+      history.connection = 'connecting';
+      renderChatConnection();
+      unsubscribeRoomMessages = onSnapshot(messagesQuery, { includeMetadataChanges: true }, snapshot => {
         if (roomHistory !== history) return;
+        history.connection = snapshot.metadata.fromCache ? 'connecting' : 'connected';
+        renderChatConnection();
         if (haveSnapshot) {
           const received = snapshot.docChanges().filter(change => change.type === 'added' &&
             change.doc.data().senderId !== currentUser?.uid && !change.doc.data().isCallLog);
@@ -1181,6 +1193,8 @@
         preserveScroll = false;
       }, error => {
         if (roomHistory !== history) return;
+        history.connection = 'error';
+        renderChatConnection();
         console.error('Firestore room listener:', error);
         olderMessagesBtn.classList.add('hidden');
         const list = document.getElementById('messageList');
@@ -1606,11 +1620,37 @@
         .sort((first, second) => first.ts - second.ts);
     }
 
-    function updateOutboxBadge(messages, failed = false) {
-      const badge = document.getElementById('outboxBadge');
-      badge.classList.toggle('hidden', !messages.length);
-      badge.textContent = failed ? 'Message waiting to retry' : `${messages.length} queued`;
+    const chatStatusBar = document.getElementById('chatStatusBar');
+    const chatConnectionStatus = document.getElementById('chatConnectionStatus');
+    const outboxBadge = document.getElementById('outboxBadge');
+    const retryChat = document.getElementById('retryChat');
+    const retryOutboxButton = document.getElementById('retryOutboxButton');
+    let outboxCount = 0;
+    let outboxState;
+
+    function renderChatConnection() {
+      const connection = roomHistory?.connection;
+      const online = navigator.onLine;
+      chatConnectionStatus.textContent = !currentUser ? '' : !online ? 'Offline'
+        : connection === 'error' ? 'Chat connection lost'
+        : connection === 'connecting' ? 'Connecting to chat…' : '';
+      retryChat.classList.toggle('hidden', !currentUser || !online || connection !== 'error');
+      outboxBadge.textContent = !outboxCount ? '' : !online ? `${outboxCount} queued · will send when online`
+        : outboxState === 'retry' ? `${outboxCount} waiting to send` : `Sending ${outboxCount}…`;
+      retryOutboxButton.classList.toggle('hidden', !outboxCount || !online || outboxState !== 'retry');
+      chatStatusBar.classList.toggle('hidden', !chatConnectionStatus.textContent && !outboxBadge.textContent);
     }
+
+    function updateOutboxBadge(messages, state = 'sending') {
+      outboxCount = messages.length;
+      outboxState = state;
+      renderChatConnection();
+    }
+
+    retryChat.addEventListener('click', () => {
+      if (roomHistory?.connection === 'error') watchRoomHistory(roomHistory, roomHistory.boundary, true);
+    });
+    retryOutboxButton.addEventListener('click', flushOutbox);
 
     async function requestChatAlert(user, alert) {
       const token = await user.getIdToken();
@@ -1707,6 +1747,7 @@
             if (!saved) throw new Error('Message ID already belongs to another account');
             queueChatAlert(messageRef, msg);
             localStorage.removeItem(OUTBOX_PREFIX + msg.id);
+            if (currentUser?.uid === uid) updateOutboxBadge(pendingMessages(uid));
           } catch {
             failed = true;
           }
@@ -1715,7 +1756,7 @@
         failed = true;
       } finally {
         if (currentUser?.uid === uid) {
-          try { updateOutboxBadge(pendingMessages(uid), failed); } catch {}
+          try { updateOutboxBadge(pendingMessages(uid), failed || !navigator.onLine ? 'retry' : 'sending'); } catch {}
         }
         flushingOutbox = false;
         if (retryOutbox) {
@@ -1727,6 +1768,8 @@
 
     window.addEventListener('online', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-emerald-400 inline-block';
+      if (roomHistory?.connection === 'error') watchRoomHistory(roomHistory, roomHistory.boundary, true);
+      renderChatConnection();
       scheduleReadReceipt();
       presence.refresh();
       if (currentUser) {
@@ -1738,6 +1781,8 @@
 
     window.addEventListener('offline', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-amber-400 inline-block';
+      if (roomHistory?.connection === 'connected') roomHistory.connection = 'connecting';
+      renderChatConnection();
       presence.refresh();
     });
 

@@ -1,6 +1,6 @@
-const APP_BUILD = 35;
-const APP_RELEASE = '1.2.8';
-const APP_NOTES = ["See unread badges on the Family Room tab and private chat buttons."];
+const APP_BUILD = 36;
+const APP_RELEASE = '1.2.9';
+const APP_NOTES = ["Chat shows when it is offline or reconnecting, and queued messages show when they are sending or need a retry."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
