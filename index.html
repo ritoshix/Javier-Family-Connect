@@ -219,7 +219,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="39">1.3.0</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="40">1.3.1</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -310,7 +310,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Added Release History to the Family Admin Dashboard. Open a version to see its changes."];
+      const releaseNotes = ["The app checks for updates while open and when it comes back online."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -355,7 +355,7 @@
         } catch {}
       }
 
-      function showUpdate(newVersion, label, notes = []) {
+      function showUpdate(newVersion, label, notes = [], openNotice = true) {
         shownVersion = newVersion;
         title.textContent = `New update · v${label}`;
         const newer = newVersion > version;
@@ -375,7 +375,7 @@
           return item;
         }));
         document.getElementById('appUpdateChanges').hidden = !items.length;
-        if (!dialog.open) dialog.showModal();
+        if (openNotice && !dialog.open) dialog.showModal();
       }
 
       dialog.addEventListener('close', () => {
@@ -398,14 +398,36 @@
         if (event.source !== worker.controller || event.data?.type !== 'APP_VERSION' ||
             !Number.isSafeInteger(updated) || updated <= Math.max(shownVersion, acknowledgedVersion)) return;
         const label = event.data.release;
-        if (typeof label === 'string' && /^\d+\.\d+\.\d+$/.test(label)) showUpdate(updated, label, event.data.notes);
+        if (typeof label !== 'string' || !/^\d+\.\d+\.\d+$/.test(label)) return;
+        const canShow = document.visibilityState === 'visible' &&
+          !document.getElementById('messageInput').value.trim() &&
+          !document.querySelector('dialog[open]:not(#appUpdateDialog)') &&
+          document.dispatchEvent(new Event('jfc:before-update', { cancelable: true }));
+        showUpdate(updated, label, event.data.notes, canShow);
       });
 
-      document.addEventListener('visibilitychange', async () => {
-        if (document.visibilityState !== 'visible') return;
-        try { await (await worker.getRegistration())?.update(); } catch {}
-        askVersion();
-      });
+      const checkInterval = 5 * 60_000;
+      let lastCheck = -Infinity;
+      let checking = false;
+      async function checkForUpdate(force = false) {
+        if (checking || !navigator.onLine || document.visibilityState !== 'visible' ||
+            (!force && Date.now() - lastCheck < checkInterval)) return;
+        checking = true;
+        lastCheck = Date.now();
+        try {
+          await (await worker.getRegistration())?.update();
+        } catch {
+          // A later foreground or reconnect check can retry.
+        } finally {
+          checking = false;
+          askVersion();
+        }
+      }
+
+      document.addEventListener('visibilitychange', () => checkForUpdate());
+      window.addEventListener('online', () => checkForUpdate(true));
+      window.addEventListener('pageshow', () => checkForUpdate());
+      setInterval(checkForUpdate, checkInterval);
       askVersion();
     })();
   </script>
@@ -710,6 +732,7 @@
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
     const releaseHistory = [
+      ["1.3.1", ["The app checks for updates while open and when it comes back online."]],
       ["1.3.0", ["Added Release History to the Family Admin Dashboard. Open a version to see its changes."]],
       ["1.2.11", ["Added a four-second timeout so the installed app can use saved files when a startup request stalls."]],
       ["1.2.10", ["Added Update now and a footer link to reopen a pending update.", "Tap a message to show or hide reactions and Seen details."]],

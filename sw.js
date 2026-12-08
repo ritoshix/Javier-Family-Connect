@@ -1,7 +1,7 @@
-const APP_BUILD = 39;
-const APP_RELEASE = '1.3.0';
+const APP_BUILD = 40;
+const APP_RELEASE = '1.3.1';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Added Release History to the Family Admin Dashboard. Open a version to see its changes."];
+const APP_NOTES = ["The app checks for updates while open and when it comes back online."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
