@@ -219,7 +219,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="40">1.3.1</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="41">1.3.2</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -310,7 +310,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["The app checks for updates while open and when it comes back online."];
+      const releaseNotes = ["The app restores unsent drafts after a reload in the same tab and keeps each chat’s draft separate."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -569,6 +569,8 @@
       stopTyping();
       closeMentions();
       watchTyping(null);
+      messageInput.value = '';
+      composerDrafts.clear();
       currentUser = null;
       watchUnreadRooms();
       renderChannels();
@@ -732,6 +734,7 @@
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
     const releaseHistory = [
+      ["1.3.2", ["The app restores unsent drafts after a reload in the same tab and keeps each chat’s draft separate."]],
       ["1.3.1", ["The app checks for updates while open and when it comes back online."]],
       ["1.3.0", ["Added Release History to the Family Admin Dashboard. Open a version to see its changes."]],
       ["1.2.11", ["Added a four-second timeout so the installed app can use saved files when a startup request stalls."]],
@@ -1243,6 +1246,7 @@
 
     function subscribeToActiveRoom() {
       stopTyping();
+      restoreComposerDraft();
       watchTyping(currentUser && (activeChannel === 'family' || privatePeerId(activeChannel))
         ? getChannelKey(activeChannel) : null);
       unsubscribeRoomMessages?.();
@@ -1930,6 +1934,39 @@
 
     const typingIndicator = document.getElementById('typingIndicator');
     const messageInput = document.getElementById('messageInput');
+    const composerDrafts = new Map();
+
+    function composerDraftKey() {
+      const uid = currentUser?.uid;
+      if (!uid || auth.currentUser?.uid !== uid ||
+          (activeChannel !== 'family' && !privatePeerId(activeChannel))) return null;
+      return 'jfc_draft:' + JSON.stringify([uid, getChannelKey(activeChannel)]);
+    }
+
+    function saveComposerDraft() {
+      const key = composerDraftKey();
+      if (!key) return;
+      const draft = messageInput.value;
+      if (draft) composerDrafts.set(key, draft);
+      else composerDrafts.delete(key);
+      try {
+        if (draft) sessionStorage.setItem(key, draft);
+        else sessionStorage.removeItem(key);
+      } catch {
+        // Keep drafts in memory when browser storage is unavailable.
+      }
+    }
+
+    function restoreComposerDraft() {
+      const key = composerDraftKey();
+      let draft = key ? composerDrafts.get(key) : undefined;
+      if (key && draft === undefined) {
+        try { draft = sessionStorage.getItem(key); } catch {}
+      }
+      messageInput.value = (draft || '').slice(0, messageInput.maxLength);
+    }
+
+    messageInput.addEventListener('input', saveComposerDraft);
     const mentionSuggestions = document.getElementById('mentionSuggestions');
 
     function mentionNames(room, includeSelf = false) {
@@ -2119,6 +2156,7 @@
         return;
       }
       input.value = '';
+      saveComposerDraft();
       closeMentions();
       flushOutbox();
       if ('serviceWorker' in navigator && 'SyncManager' in window) {

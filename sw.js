@@ -1,7 +1,7 @@
-const APP_BUILD = 40;
-const APP_RELEASE = '1.3.1';
+const APP_BUILD = 41;
+const APP_RELEASE = '1.3.2';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["The app checks for updates while open and when it comes back online."];
+const APP_NOTES = ["The app restores unsent drafts after a reload in the same tab and keeps each chat’s draft separate."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
