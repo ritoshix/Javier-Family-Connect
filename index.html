@@ -117,6 +117,10 @@
         <div class="rounded-2xl bg-amber-50 p-3"><div class="text-[10px] font-semibold text-amber-700">PENDING</div><div id="adminPendingCount" class="text-xl font-bold text-amber-950">—</div></div>
         <div class="rounded-2xl bg-emerald-50 p-3"><div class="text-[10px] font-semibold text-emerald-700">ACTIVE</div><div id="adminActiveCount" class="text-xl font-bold text-emerald-950">—</div></div>
       </div>
+      <details class="mx-4 mb-2 shrink-0 rounded-xl border border-slate-200 text-sm">
+        <summary id="adminReleaseHistorySummary" class="cursor-pointer px-3 py-2 font-semibold text-slate-800">Release History</summary>
+        <div id="adminReleaseHistory" class="max-h-[35dvh] space-y-2 overflow-y-auto px-3 pb-3"></div>
+      </details>
       <div class="flex items-center justify-between px-4 py-2"><h3 class="text-sm font-bold text-slate-800">Family accounts</h3><button id="refreshAdminDashboardBtn" class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600" type="button">↻ Refresh</button></div>
       <div id="adminDashboardNotice" class="hidden mx-4 mb-2 rounded-xl p-3 text-xs" role="status"></div>
       <div id="adminMembersList" class="min-h-0 flex-1 overflow-y-auto px-4 pb-4 space-y-2"><p class="py-6 text-center text-xs text-slate-400">Loading family accounts…</p></div>
@@ -215,7 +219,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="38">1.2.11</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="39">1.3.0</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -306,7 +310,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["The installed app switches to saved app files when a startup request stalls."];
+      const releaseNotes = ["Added Release History to the Family Admin Dashboard. Open a version to see its changes."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -705,6 +709,53 @@
     const adminDashboardModal = document.getElementById('adminDashboardModal');
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
+    const releaseHistory = [
+      ["1.3.0", ["Added Release History to the Family Admin Dashboard. Open a version to see its changes."]],
+      ["1.2.11", ["Added a four-second timeout so the installed app can use saved files when a startup request stalls."]],
+      ["1.2.10", ["Added Update now and a footer link to reopen a pending update.", "Tap a message to show or hide reactions and Seen details."]],
+      ["1.2.9", ["Added offline, connecting, and connection-lost statuses.", "Show queued and sending messages, with options to reconnect or retry a send."]],
+      ["1.2.8", ["Added unread badges to the Family Room tab and private chat buttons."]],
+      ["1.2.7", ["Added @mention suggestions and highlighted mentioned names in messages."]],
+      ["1.2.6", ["Added typing indicators in the Family Room and private chats.", "Changed the voice and video controls to icon-only buttons."]],
+      ["1.2.5", ["Added Family Room Call History.", "Show who reacted to a message and which emoji they chose."]],
+      ["1.2.4", ["Added emoji reactions in group and private chats.", "Save unsent messages on the device and retry them without creating duplicate messages."]],
+      ["1.2.3", ["Use saved app files during temporary server errors."]],
+      ["1.2.2", ["Use portrait camera tiles on upright phones and landscape tiles on sideways phones."]],
+      ["1.2.1", ["Keep Voice Call and Video Call visible on narrow screens.", "Explain camera permission problems and when a voice call is already active."]],
+      ["1.2.0", ["Added four-person Family Room voice and video calls.", "Added join and rejoin controls and activity messages when people join or leave.", "Added distinct in-app sounds for messages and calls."]],
+      ["1.1.1", ["Show the sender and a message preview in chat notifications.", "List changes in the app update notice."]],
+      ["1.1.0", ["Enabled live voice and video through WebRTC in the Family Room."]],
+      ["1.0.6", ["Restricted call alerts to verified, approved family accounts."]],
+      ["1.0.5", ["Added a direct notification permission prompt from the Alerts button on installed iOS apps."]],
+      ["1.0.4", ["Added message previews to chat notifications.", "Hid the Son and Daughter History tabs."]],
+      ["1.0.3", ["Registered notification devices through the Vercel delivery API."]],
+      ["1.0.2", ["Confirmed device registration before showing chat alerts as on."]],
+      ["1.0.1", ["Made message read status visible and improved detection of visible messages on phones."]],
+      ["1.0.0", ["Started numbered app releases at v1.0.0.", "The release included private chats, read receipts, the update notice, and the Christian Javier footer."]],
+      ["Before v1.0.0", ["Launched the installable family chat app.", "Added Firebase email sign-in, verification, family account approval, and the Admin Dashboard.", "Moved chat to Firestore, added secure multi-device presence and private chats, and archived the role-based rooms.", "Added background chat notifications, read receipts, and app update notices."]]
+    ];
+
+    function renderReleaseHistory() {
+      const list = document.getElementById('adminReleaseHistory');
+      if (list.childElementCount) return;
+      for (const [version, notes] of releaseHistory) {
+        const release = document.createElement('details');
+        release.className = 'rounded-lg bg-slate-50';
+        const summary = document.createElement('summary');
+        summary.className = 'cursor-pointer px-3 py-2 font-semibold text-indigo-800';
+        summary.textContent = /^\d/.test(version) ? `v${version}` : version;
+        const changes = document.createElement('ul');
+        changes.className = 'list-disc space-y-1 px-7 pb-3 text-xs leading-relaxed text-slate-700';
+        for (const note of notes) {
+          const line = document.createElement('li');
+          line.textContent = note;
+          changes.append(line);
+        }
+        release.append(summary, changes);
+        list.append(release);
+      }
+    }
+
     function showAdminDashboardNotice(message, isError = false) {
       adminDashboardNotice.textContent = message;
       adminDashboardNotice.className = 'mx-4 mb-2 rounded-xl p-3 text-xs ' + (isError ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700');
@@ -713,6 +764,7 @@
     async function openAdminDashboard() {
       if (!auth.currentUser || auth.currentUser.email.toLowerCase() !== FAMILY_ADMIN_EMAIL.toLowerCase() || !currentUser || currentUser.accountRole !== 'admin') return;
       adminDashboardModal.classList.remove('hidden');
+      renderReleaseHistory();
       await loadAdminDashboard();
     }
 

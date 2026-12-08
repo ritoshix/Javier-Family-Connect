@@ -1,7 +1,7 @@
-const APP_BUILD = 38;
-const APP_RELEASE = '1.2.11';
+const APP_BUILD = 39;
+const APP_RELEASE = '1.3.0';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["The installed app switches to saved app files when a startup request stalls."];
+const APP_NOTES = ["Added Release History to the Family Admin Dashboard. Open a version to see its changes."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
