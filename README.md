@@ -57,7 +57,7 @@ Publish the complete rules for the default Firestore database, then deploy the a
 
 ## Remaining limitations
 
-Firestore has no native disconnect hook, so closing or backgrounding the app can leave an account online until its heartbeat expires. Presence traffic includes one listener per listed member, and each visible device writes a heartbeat every 30 seconds. The service worker prefers fresh app files online and keeps a cached local shell for network failures. Firebase and Tailwind are loaded from external CDNs, so a cold offline launch still depends on the browser's cache for those assets.
+Firestore has no native disconnect hook, so closing or backgrounding the app can leave an account online until its heartbeat expires. Presence traffic includes one listener per listed member, and each visible device writes a heartbeat every 30 seconds. The service worker prefers fresh app files online and falls back to the saved local shell when startup requests fail or stall. Firebase and Tailwind are loaded from external CDNs, so a cold offline launch still depends on the browser's cache for those assets.
 
 
 

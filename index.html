@@ -215,7 +215,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="37">1.2.10</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="38">1.2.11</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -306,7 +306,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Apply the next app update directly from the release notice.", "Tap a message to show or hide its reactions and Seen details."];
+      const releaseNotes = ["The installed app switches to saved app files when a startup request stalls."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');

@@ -1,6 +1,7 @@
-const APP_BUILD = 37;
-const APP_RELEASE = '1.2.10';
-const APP_NOTES = ["Apply the next app update directly from the release notice.", "Tap a message to show or hide its reactions and Seen details."];
+const APP_BUILD = 38;
+const APP_RELEASE = '1.2.11';
+const SHELL_TIMEOUT_MS = 4_000;
+const APP_NOTES = ["The installed app switches to saved app files when a startup request stalls."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
@@ -55,13 +56,21 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cacheKey = navigation ? INDEX_URL : request;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), SHELL_TIMEOUT_MS);
     try {
-      const response = await fetch(request, { cache: 'no-cache' });
-      if (response.ok) await cache.put(cacheKey, response.clone()).catch(() => {});
+      const response = await fetch(request, { cache: 'no-cache', signal: controller.signal });
+      if (response.ok) {
+        await cache.put(cacheKey, response.clone()).catch(() => {});
+        // A stalled response body can abort while the cache is copying it.
+        controller.signal.throwIfAborted();
+      }
       if (response.status >= 500) return (await cache.match(cacheKey)) || response;
       return response;
     } catch {
       return await cache.match(cacheKey) || Response.error();
+    } finally {
+      clearTimeout(timeout);
     }
   })());
 });
