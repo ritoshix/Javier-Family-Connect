@@ -1,6 +1,6 @@
-const APP_BUILD = 36;
-const APP_RELEASE = '1.2.9';
-const APP_NOTES = ["Chat shows when it is offline or reconnecting, and queued messages show when they are sending or need a retry."];
+const APP_BUILD = 37;
+const APP_RELEASE = '1.2.10';
+const APP_NOTES = ["Apply the next app update directly from the release notice.", "Tap a message to show or hide its reactions and Seen details."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

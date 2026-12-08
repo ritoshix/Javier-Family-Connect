@@ -442,6 +442,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
       clearTimeout(roomTimer);
       closeLocal(false);
     },
+    isInCall: () => !!local,
     refresh: updateRoom
   };
 }

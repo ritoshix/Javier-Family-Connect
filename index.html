@@ -215,7 +215,8 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="36">1.2.9</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="37">1.2.10</span>
+      <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
 
@@ -289,12 +290,13 @@
   <dialog id="appUpdateDialog" aria-labelledby="appUpdateTitle" aria-describedby="appUpdateDetails"
     class="m-auto w-11/12 max-w-sm rounded-3xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/70">
     <h2 id="appUpdateTitle" class="text-lg font-bold"></h2>
-    <p id="appUpdateDetails" class="mt-2 text-sm leading-relaxed text-slate-600"></p>
+    <p id="appUpdateDetails" role="status" class="mt-2 text-sm leading-relaxed text-slate-600"></p>
     <section id="appUpdateChanges" hidden class="mt-4">
       <h3 class="text-sm font-semibold">What’s new</h3>
       <ul id="appUpdateNotes" class="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600"></ul>
     </section>
-    <form method="dialog" class="mt-5 flex justify-end">
+    <form method="dialog" class="mt-5 flex flex-wrap justify-end gap-2">
+      <button id="applyAppUpdate" type="button" hidden class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">Update now</button>
       <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white" autofocus>Close</button>
     </form>
   </dialog>
@@ -304,11 +306,41 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Chat shows when it is offline or reconnecting, and queued messages show when they are sending or need a retry."];
+      const releaseNotes = ["Apply the next app update directly from the release notice.", "Tap a message to show or hide its reactions and Seen details."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
       const seenKey = 'jfc_acknowledged_version';
+      const updateButton = document.getElementById('applyAppUpdate');
+      const pendingButton = document.getElementById('openPendingUpdate');
+      let pendingUpdate;
+
+      function refreshUpdateAction() {
+        updateButton.disabled = !navigator.onLine;
+        if (shownVersion > version) {
+          details.textContent = navigator.onLine
+            ? 'Reload to apply the update.'
+            : 'Reconnect to apply the update.';
+        }
+      }
+
+      updateButton.addEventListener('click', () => {
+        if (!pendingUpdate || !navigator.onLine) return;
+        if (document.getElementById('messageInput').value.trim()) {
+          details.textContent = 'Send or clear your draft before updating.';
+          return;
+        }
+        if (!document.dispatchEvent(new Event('jfc:before-update', { cancelable: true }))) {
+          details.textContent = 'Leave your call before updating.';
+          return;
+        }
+        location.reload();
+      });
+      pendingButton.addEventListener('click', () => {
+        if (pendingUpdate) showUpdate(...pendingUpdate);
+      });
+      window.addEventListener('online', refreshUpdateAction);
+      window.addEventListener('offline', refreshUpdateAction);
       let shownVersion = version;
       let acknowledgedVersion = version;
 
@@ -322,9 +354,15 @@
       function showUpdate(newVersion, label, notes = []) {
         shownVersion = newVersion;
         title.textContent = `New update · v${label}`;
-        details.textContent = newVersion > version
-          ? 'Close and reopen the app to load the update.'
-          : 'The latest version is now loaded.';
+        const newer = newVersion > version;
+        updateButton.hidden = !newer;
+        pendingButton.hidden = !newer;
+        if (newer) {
+          pendingUpdate = [newVersion, label, notes];
+          refreshUpdateAction();
+        } else {
+          details.textContent = 'The latest version is now loaded.';
+        }
         const list = document.getElementById('appUpdateNotes');
         const items = Array.isArray(notes) ? notes.filter(note => typeof note === 'string' && note.trim()).slice(0, 5) : [];
         list.replaceChildren(...items.map(note => {
@@ -336,7 +374,9 @@
         if (!dialog.open) dialog.showModal();
       }
 
-      dialog.addEventListener('close', () => rememberVersion(shownVersion));
+      dialog.addEventListener('close', () => {
+        if (shownVersion === version) rememberVersion(version);
+      });
       try {
         const previousVersion = Number(localStorage.getItem(seenKey));
         const returningDevice = localStorage.getItem('jfc_presence_device');
@@ -1341,7 +1381,8 @@
           .sort() : [];
         const seen = node.querySelector('[data-seen]');
         const status = node.querySelector('[data-delivery-status]');
-        seen.classList.toggle('hidden', !names.length);
+        const expanded = node.parentElement.querySelector('[data-message-bubble]')?.getAttribute('aria-expanded') === 'true';
+        seen.classList.toggle('hidden', !names.length || !expanded);
         status.classList.toggle('hidden', !!names.length || !position || !node.hasAttribute('data-latest-sent'));
         status.textContent = receipts === null ? 'Read receipts unavailable' : 'Sent';
         const label = seen.querySelector('summary');
@@ -1550,6 +1591,8 @@
       const list = document.getElementById('messageList');
       const msgs = activeFirestoreMessages;
       const oldOffset = list.scrollHeight - list.scrollTop;
+      const expandedMessages = new Set([...list.querySelectorAll('[data-message-bubble][aria-expanded="true"]')]
+        .map(bubble => bubble.dataset.messageDetails));
       const openReactions = new Set([...list.querySelectorAll('details[open][data-reaction-message]')]
         .map(picker => picker.dataset.reactionMessage));
       list.innerHTML = '';
@@ -1565,21 +1608,42 @@
         const time = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const row = document.createElement('div');
         row.className = `flex flex-col ${isMine ? 'items-end' : 'items-start'}`;
+        const roomKey = roomHistory?.roomKey;
+        const canOpenDetails = currentUser && !m.isCallLog && (roomKey === 'family' || privatePeerId(roomKey || ''));
+        const tag = canOpenDetails ? 'button' : 'div';
         row.innerHTML = `
           <div class="text-[11px] text-slate-400 mb-0.5 px-1">${escapeHtml(m.senderEmoji || '💬')} ${escapeHtml(m.senderName)} • ${time}</div>
-          <div data-message-bubble class="max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
+          <${tag} data-message-bubble class="max-w-[80%] px-4 py-2.5 text-left rounded-2xl text-sm shadow-sm ${
             isMine
               ? 'bg-indigo-600 text-white rounded-br-sm'
               : m.isCallLog
               ? 'bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-bl-sm'
               : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
-          }"></div>
+          }"></${tag}>
         `;
-        const roomKey = roomHistory?.roomKey;
-        row.querySelector('[data-message-bubble]').append(formatMentionText(m.text, roomKey));
-        if (currentUser && !m.isCallLog && (roomKey === 'family' || privatePeerId(roomKey || ''))) {
+        const bubble = row.querySelector('[data-message-bubble]');
+        bubble.append(formatMentionText(m.text, roomKey));
+        if (canOpenDetails) {
           const picker = renderReactions(m, roomKey);
-          picker.open = openReactions.has(m.id);
+          const expanded = expandedMessages.has(m.id);
+          picker.id = `message-reactions-${m.id}`;
+          picker.classList.toggle('hidden', !expanded);
+          picker.open = expanded && openReactions.has(m.id);
+          bubble.type = 'button';
+          bubble.dataset.messageDetails = m.id;
+          bubble.setAttribute('aria-expanded', String(expanded));
+          bubble.setAttribute('aria-controls', picker.id);
+          bubble.addEventListener('click', () => {
+            const reveal = bubble.getAttribute('aria-expanded') === 'false';
+            bubble.setAttribute('aria-expanded', String(reveal));
+            picker.classList.toggle('hidden', !reveal);
+            if (!reveal) {
+              picker.open = false;
+              row.querySelector('details[data-seen]')?.removeAttribute('open');
+            }
+            renderReadReceipts();
+            scheduleReadReceipt();
+          });
           row.append(picker);
         }
         if (isMine && !m.isCallLog && roomHistory?.unsubscribeReceipts) {
@@ -1590,6 +1654,9 @@
           receipt.innerHTML = roomHistory.roomKey === 'family'
             ? '<details data-seen class="hidden pt-0.5"><summary class="cursor-pointer text-right">Seen by</summary><span></span></details>'
             : '<span data-seen class="hidden pt-0.5">Seen</span>';
+          const seen = receipt.querySelector('[data-seen]');
+          seen.id = `message-seen-${m.id}`;
+          bubble.setAttribute('aria-controls', `${bubble.getAttribute('aria-controls')} ${seen.id}`);
           const status = document.createElement('span');
           status.dataset.deliveryStatus = '';
           status.className = 'hidden pt-0.5';
@@ -1989,6 +2056,10 @@
       getAuthUser: () => auth.currentUser?.uid === currentUser?.uid ? auth.currentUser : null,
       selectFamily: () => selectChannel('family'),
       onOverlayClosed: scheduleReadReceipt
+    });
+
+    document.addEventListener('jfc:before-update', event => {
+      if (groupCalls.isInCall()) event.preventDefault();
     });
 
     document.addEventListener('visibilitychange', () => {

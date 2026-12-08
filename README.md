@@ -82,7 +82,7 @@ The Family Room and private chats show who is typing. The indicator clears when 
 
 ## Emoji reactions and queued messages
 
-Use **React** under a text message in the Family Room or a private chat. Open the reaction count to see who chose each emoji. Select the same emoji again to remove it. Each person can change only their own reaction. Reactions are visible to everyone who can read the message.
+Tap a message to show or hide reactions and Seen details. Use **React** under a text message in the Family Room or a private chat. Open the reaction count to see who chose each emoji. Select the same emoji again to remove it. Each person can change only their own reaction. Reactions are visible to everyone who can read the message.
 
 On the same device and browser profile, reopening the app with the same family account restores queued messages. The app retries when it reconnects and while it is open. Keep the app open long enough to confirm the message appears in chat. Clearing the site's data also clears its local queue.
 
@@ -90,7 +90,7 @@ Publish the current Firestore rules before releasing the app update that adds re
 
 ## App updates
 
-The footer shows the version currently loaded. The app shows a short notice with release highlights when it detects a newer version and remembers the version once the notice is closed. A first visit sets a baseline. An existing family device without a stored version still receives an update notice. App releases start at `v1.0.0`. Use `v1.0.1`, `v1.0.2`, and later patch versions for small updates. Use `v1.1.0` for a larger feature release during the same major version and reserve `v2.0.0` for a major change. For each release, update the label, build, and release highlights in `index.html` and `sw.js` together. The internal build increases by one so existing devices still recognize newer releases.
+The footer shows the version currently loaded. The app shows a short notice with release highlights when it detects a newer version and remembers the version once its release notice is closed. When a newer version is ready, choose **Update now** to reload. If you close the notice first, use **Update available** next to the footer version to reopen it. A first visit sets a baseline. An existing family device without a stored version still receives an update notice. App releases start at `v1.0.0`. Use `v1.0.1`, `v1.0.2`, and later patch versions for small updates. Use `v1.1.0` for a larger feature release during the same major version and reserve `v2.0.0` for a major change. For each release, update the label, build, and release highlights in `index.html` and `sw.js` together. The internal build increases by one so existing devices still recognize newer releases.
 
 
 ## Family Room voice and video calls
