@@ -1,7 +1,7 @@
-const APP_BUILD = 44;
-const APP_RELEASE = '1.3.5';
+const APP_BUILD = 45;
+const APP_RELEASE = '1.3.6';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Empty Family Room calls end immediately when the last person leaves, so you can start another call."];
+const APP_NOTES = ["Family Room voice and video calls now support up to 10 people, including the caller."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

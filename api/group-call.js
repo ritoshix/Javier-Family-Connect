@@ -4,7 +4,7 @@ const { adminApp, activeAccount, describeConfigError } = require('../server/fire
 const { getVapidDetails, notifyDevice } = require('../server/web-push');
 const { iceServersFor } = require('../server/call-config');
 
-const maxMembers = 4;
+const maxMembers = 10;
 const leaseMs = 90_000;
 const ringMs = 45_000;
 const maxCallMs = 2 * 60 * 60 * 1000;

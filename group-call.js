@@ -2,7 +2,7 @@ import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/13.4.0/fireb
 import { ringCall, stopCallSound } from './app-sounds.js';
 
 const RENEW_INTERVAL = 30_000;
-const MAX_PEERS = 4;
+const MAX_PARTICIPANTS = 10;
 const ICE_TIMEOUT = 8_000;
 const peerKey = (id, local, other) => {
   const [first, second] = local.uid < other.uid ? [local, other] : [other, local];
@@ -84,9 +84,9 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     }
     if (!current) return;
     const count = participants(current).length;
-    bannerText.textContent = `Active ${current.videoMode ? 'video' : 'voice'} call · ${count}/${MAX_PEERS}`;
+    bannerText.textContent = `Active ${current.videoMode ? 'video' : 'voice'} call · ${count}/${MAX_PARTICIPANTS}`;
     bannerButton.textContent = local ? 'Open call' : lastJoined === current.callId ? 'Rejoin' : 'Join';
-    bannerButton.disabled = !local && count >= MAX_PEERS;
+    bannerButton.disabled = !local && count >= MAX_PARTICIPANTS;
   }
 
   function updateCallStatus(call) {
@@ -234,7 +234,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
   function updateRoom() {
     clearTimeout(roomTimer);
     const current = liveRoom();
-    const full = participants(current).length >= MAX_PEERS;
+    const full = participants(current).length >= MAX_PARTICIPANTS;
     if (local?.joined && current?.callId !== local.id) closeLocal(false);
     if (current && local) syncPeers(local, current);
     if (!local && incomingId && (current?.callId !== incomingId || current.ringUntil <= Date.now() || full)) {
