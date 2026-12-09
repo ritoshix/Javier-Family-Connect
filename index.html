@@ -219,7 +219,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="42">1.3.3</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="43">1.3.4</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -310,7 +310,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Update now keeps your current chat and restores saved drafts after the reload."];
+      const releaseNotes = ["Chat keeps loaded messages visible during temporary connection failures and retries when you return."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -740,6 +740,7 @@
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
     const releaseHistory = [
+      ["1.3.4", ["Chat keeps loaded messages visible during temporary connection failures and retries when you return."]],
       ["1.3.3", ["Update now keeps your current chat and restores saved drafts after the reload."]],
       ["1.3.2", ["The app restores unsent drafts after a reload in the same tab and keeps each chat’s draft separate."]],
       ["1.3.1", ["The app checks for updates while open and when it comes back online."]],
@@ -1282,6 +1283,7 @@
       const messagesQuery = query(history.messages, orderBy('createdAt', 'desc'),
         boundary ? endAt(boundary) : limit(MESSAGE_PAGE_SIZE));
       let haveSnapshot = false;
+      const recovering = history.connection === 'error' && activeFirestoreMessages.length > 0;
       history.boundary = boundary;
       history.connection = 'connecting';
       renderChatConnection();
@@ -1289,6 +1291,7 @@
         if (roomHistory !== history) return;
         history.connection = snapshot.metadata.fromCache ? 'connecting' : 'connected';
         renderChatConnection();
+        if (snapshot.metadata.fromCache && !haveSnapshot && recovering) return;
         if (haveSnapshot) {
           const received = snapshot.docChanges().filter(change => change.type === 'added' &&
             change.doc.data().senderId !== currentUser?.uid && !change.doc.data().isCallLog);
@@ -1320,12 +1323,13 @@
       }, error => {
         if (roomHistory !== history) return;
         history.connection = 'error';
+        history.retryable = ['unavailable', 'deadline-exceeded', 'aborted', 'resource-exhausted', 'internal', 'unknown', 'cancelled'].includes(error.code);
         renderChatConnection();
         console.error('Firestore room listener:', error);
         olderMessagesBtn.classList.add('hidden');
-        const list = document.getElementById('messageList');
+        if (history.retryable && activeFirestoreMessages.length) return;
         activeFirestoreMessages = [];
-        list.innerHTML = '<div class="text-center text-xs text-rose-500 mt-10">Unable to load this chat. Check your connection or room permissions.</div>';
+        messageList.innerHTML = '<div class="text-center text-xs text-rose-500 mt-10">Unable to load this chat. Check your connection or room permissions.</div>';
       });
     }
 
@@ -1496,7 +1500,7 @@
     async function writeVisibleReadReceipt() {
       const history = roomHistory;
       const uid = currentUser?.uid;
-      if (!history?.receipts || !uid || history.writingReceipt ||
+      if (!history?.receipts || history.connection === 'error' || !uid || history.writingReceipt ||
           !chatIsVisible() || !navigator.onLine) return;
       const viewport = messageList.getBoundingClientRect();
       const visibleTop = window.visualViewport?.offsetTop ?? 0;
@@ -1800,9 +1804,14 @@
       renderChatConnection();
     }
 
-    retryChat.addEventListener('click', () => {
-      if (roomHistory?.connection === 'error') watchRoomHistory(roomHistory, roomHistory.boundary, true);
-    });
+    function reconnectChat(automatic = false) {
+      const history = roomHistory;
+      if (navigator.onLine && history?.connection === 'error' && (!automatic || history.retryable)) {
+        watchRoomHistory(history, history.boundary, true);
+      }
+    }
+
+    retryChat.addEventListener('click', () => reconnectChat());
     retryOutboxButton.addEventListener('click', flushOutbox);
 
     async function requestChatAlert(user, alert) {
@@ -1921,7 +1930,7 @@
 
     window.addEventListener('online', () => {
       document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-emerald-400 inline-block';
-      if (roomHistory?.connection === 'error') watchRoomHistory(roomHistory, roomHistory.boundary, true);
+      reconnectChat(true);
       renderChatConnection();
       scheduleReadReceipt();
       presence.refresh();
@@ -2208,6 +2217,7 @@
       if (document.hidden) stopTyping();
       presence.refresh();
       if (currentUser && document.visibilityState === 'visible') {
+        reconnectChat(true);
         scheduleReadReceipt();
         groupCalls.refresh();
         flushOutbox();

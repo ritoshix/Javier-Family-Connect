@@ -1,7 +1,7 @@
-const APP_BUILD = 42;
-const APP_RELEASE = '1.3.3';
+const APP_BUILD = 43;
+const APP_RELEASE = '1.3.4';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Update now keeps your current chat and restores saved drafts after the reload."];
+const APP_NOTES = ["Chat keeps loaded messages visible during temporary connection failures and retries when you return."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
