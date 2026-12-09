@@ -39,6 +39,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
   const status = get('callStatusText');
   const grid = get('remoteCallGrid');
   const localVideo = get('localVideo');
+  const localTile = get('localCallTile');
   const minimizedVideo = get('minimizedCallVideo');
   const camera = get('toggleCamBtn');
   const microphone = get('toggleMicBtn');
@@ -122,14 +123,14 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     const player = document.createElement(call.videoMode ? 'video' : 'audio');
     player.autoplay = true;
     player.playsInline = true;
-    if (call.videoMode) player.className = 'call-video w-full bg-black';
+    if (call.videoMode) player.className = 'bg-black';
     const name = document.createElement('div');
-    name.className = 'truncate px-2 py-2 text-sm font-semibold';
+    name.className = 'call-tile-name truncate px-2 py-2 text-sm font-semibold';
     name.textContent = `${link.member.emoji} ${link.member.name}`;
     const enable = document.createElement('button');
     enable.type = 'button';
     enable.textContent = 'Play audio';
-    enable.className = 'hidden mx-auto mb-2 rounded-lg bg-white px-3 py-1 text-xs font-semibold text-slate-900';
+    enable.className = 'call-play-audio hidden mx-auto mb-2 rounded-lg bg-white px-3 py-1 text-xs font-semibold text-slate-900';
     enable.addEventListener('click', () => player.play()
       .then(() => enable.classList.add('hidden')).catch(() => {}));
     tile.append(player, name, enable);
@@ -256,7 +257,9 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     }
     localVideo.srcObject = null;
     localVideo.classList.add('hidden');
-    grid.replaceChildren();
+    localTile.classList.add('hidden');
+    delete grid.dataset.videoCall;
+    grid.replaceChildren(localTile);
     closeOverlay();
   }
 
@@ -313,6 +316,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     const call = { id: existing?.callId || 'group_' + crypto.randomUUID(), user, uid: user.uid,
       sessionId: crypto.randomUUID(), videoMode: existing?.videoMode ?? videoMode, peers: new Map() };
     local = call;
+    grid.toggleAttribute('data-video-call', call.videoMode);
     incomingId = null;
     stopCallSound();
     selectFamily();
@@ -350,6 +354,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
       if (call.videoMode) {
         localVideo.srcObject = stream;
         localVideo.classList.remove('hidden');
+        localTile.classList.remove('hidden');
         updateMinimizedVideo();
       }
 

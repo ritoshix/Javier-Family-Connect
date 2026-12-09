@@ -1,7 +1,7 @@
-const APP_BUILD = 46;
-const APP_RELEASE = '1.3.7';
+const APP_BUILD = 47;
+const APP_RELEASE = '1.3.8';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Minimize returns you to chat with a small video preview. Open call restores the full call screen."];
+const APP_NOTES = ["Group video tiles resize to fit the screen, with your own video visible alongside everyone else."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

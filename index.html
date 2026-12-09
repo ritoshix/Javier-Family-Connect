@@ -22,9 +22,39 @@
       #lockedUserBadge { display: none; }
     }
     #callOverlay.hidden, #groupCallBanner.hidden, #minimizedCallVideo.hidden { display: none; }
-    .call-video { aspect-ratio: 16 / 9; object-fit: contain; }
-    @media (orientation: portrait) {
-      .call-video { aspect-ratio: 9 / 16; }
+    #localCallTile.hidden, #localVideo.hidden { display: none; }
+    #remoteCallGrid[data-video-call] {
+      height: 100%;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-rows: minmax(0, 1fr);
+    }
+    #remoteCallGrid[data-video-call]:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+    #remoteCallGrid[data-video-call]:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #remoteCallGrid[data-video-call] article { position: relative; min-height: 0; }
+    #remoteCallGrid[data-video-call] video { width: 100%; height: 100%; object-fit: contain; }
+    #remoteCallGrid[data-video-call] .call-tile-name {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      max-width: 100%;
+      padding: .15rem .35rem;
+      background: rgb(15 23 42 / .8);
+      font-size: .65rem;
+    }
+    #remoteCallGrid[data-video-call] .call-play-audio {
+      position: absolute;
+      top: .25rem;
+      left: .25rem;
+    }
+    @media (orientation: landscape) {
+      #remoteCallGrid[data-video-call]:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      #remoteCallGrid[data-video-call]:has(> :nth-child(7)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    @media (max-height: 480px) {
+      #callOverlay { padding: .5rem; }
+      #callPeerTitle { font-size: 1rem; margin-top: .25rem; }
+      #activeCallControls, #incomingCallControls { padding-bottom: 0; }
+      #activeCallControls button, #incomingCallControls button { width: 2.75rem; height: 2.75rem; }
     }
     @keyframes pulseRing {
       0% { transform: scale(0.95); opacity: 0.85; }
@@ -221,7 +251,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="46">1.3.7</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="47">1.3.8</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -238,9 +268,12 @@
     </div>
 
     <div class="relative min-h-0 flex-1 overflow-auto rounded-3xl bg-slate-900 p-3">
-      <div id="remoteCallGrid" class="grid grid-cols-2 gap-2"></div>
-      <video id="localVideo" autoplay muted playsinline aria-label="Your camera"
-        class="call-video hidden mt-3 ml-auto w-28 rounded-xl bg-black"></video>
+      <div id="remoteCallGrid" class="grid grid-cols-2 gap-2">
+        <article id="localCallTile" class="hidden min-w-0 overflow-hidden rounded-xl bg-black text-center">
+          <video id="localVideo" autoplay muted playsinline aria-label="Your camera" class="hidden bg-black"></video>
+          <div class="call-tile-name truncate font-semibold">You</div>
+        </article>
+      </div>
     </div>
 
     <!-- Incoming Answer/Decline vs Active Controls -->
@@ -312,7 +345,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Minimize returns you to chat with a small video preview. Open call restores the full call screen."];
+      const releaseNotes = ["Group video tiles resize to fit the screen, with your own video visible alongside everyone else."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -742,6 +775,7 @@
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
     const releaseHistory = [
+      ["1.3.8", ["Group video tiles resize to fit the screen, with your own video visible alongside everyone else."]],
       ["1.3.7", ["Minimize returns you to chat with a small video preview. Open call restores the full call screen."]],
       ["1.3.6", ["Family Room voice and video calls now support up to 10 people, including the caller."]],
       ["1.3.5", ["Empty Family Room calls end immediately when the last person leaves, so you can start another call."]],
