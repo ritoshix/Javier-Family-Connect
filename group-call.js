@@ -39,6 +39,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
   const status = get('callStatusText');
   const grid = get('remoteCallGrid');
   const localVideo = get('localVideo');
+  const minimizedVideo = get('minimizedCallVideo');
   const camera = get('toggleCamBtn');
   const microphone = get('toggleMicBtn');
   const flip = get('flipCamBtn');
@@ -76,17 +77,17 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
 
   function showBanner(message) {
     const current = liveRoom();
-    banner.classList.toggle('hidden', !current && !message);
-    bannerButton.classList.toggle('hidden', !current);
+    banner.classList.toggle('hidden', !current && !local && !message);
+    bannerButton.classList.toggle('hidden', !current && !local);
+    bannerButton.textContent = local ? 'Open call' : lastJoined === current?.callId && current ? 'Rejoin' : 'Join';
+    const count = participants(current).length;
+    bannerButton.disabled = !local && count >= MAX_PARTICIPANTS;
     if (message) {
       bannerText.textContent = message;
       return;
     }
-    if (!current) return;
-    const count = participants(current).length;
-    bannerText.textContent = `Active ${current.videoMode ? 'video' : 'voice'} call · ${count}/${MAX_PARTICIPANTS}`;
-    bannerButton.textContent = local ? 'Open call' : lastJoined === current.callId ? 'Rejoin' : 'Join';
-    bannerButton.disabled = !local && count >= MAX_PARTICIPANTS;
+    if (current) bannerText.textContent = `Active ${current.videoMode ? 'video' : 'voice'} call · ${count}/${MAX_PARTICIPANTS}`;
+    else if (local) bannerText.textContent = `Opening ${local.videoMode ? 'video' : 'voice'} call…`;
   }
 
   function updateCallStatus(call) {
@@ -104,6 +105,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     link.unsubscribe?.();
     link.peer.close();
     link.tile.remove();
+    updateMinimizedVideo();
   }
 
   function failPeer(call, link) {
@@ -133,11 +135,13 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     tile.append(player, name, enable);
     grid.append(tile);
     link.tile = tile;
+    link.player = player;
     link.peer.addEventListener('track', event => {
       if (local !== call || call.peers.get(link.member.uid) !== link) return;
       if (!stream.getTracks().includes(event.track)) stream.addTrack(event.track);
       if (player.srcObject !== stream) player.srcObject = stream;
       player.play().catch(() => enable.classList.remove('hidden'));
+      updateMinimizedVideo();
     });
   }
 
@@ -203,8 +207,34 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     updateCallStatus(call);
   }
 
+  function updateMinimizedVideo() {
+    let stream = null;
+    if (local?.videoMode && overlay.classList.contains('hidden')) {
+      const remote = [...local.peers.values()].find(link => !link.failed &&
+        link.player?.srcObject?.getVideoTracks().some(track => track.readyState === 'live'));
+      stream = remote?.player.srcObject || (local.cameraOff ? null : local.stream) || null;
+    }
+    minimizedVideo.classList.toggle('hidden', !stream);
+    if (minimizedVideo.srcObject !== stream) {
+      minimizedVideo.srcObject = stream;
+      if (stream) minimizedVideo.play().catch(() => {});
+    }
+  }
+
+  function showOverlay() {
+    overlay.classList.remove('hidden');
+    updateMinimizedVideo();
+    const peers = local ? [...local.peers.values()] : [];
+    const players = [localVideo, ...peers.map(link => link.player)];
+    for (const player of players) {
+      if (player?.srcObject) player.play().catch(() => {});
+    }
+  }
+
   function closeOverlay() {
     overlay.classList.add('hidden');
+    updateMinimizedVideo();
+    showBanner();
     onOverlayClosed();
   }
 
@@ -228,7 +258,6 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     localVideo.classList.add('hidden');
     grid.replaceChildren();
     closeOverlay();
-    showBanner();
   }
 
   function updateRoom() {
@@ -252,7 +281,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
       get('incomingCallControls').classList.remove('hidden');
       get('activeCallControls').classList.add('hidden');
       get('minimizeCallBtn').classList.add('hidden');
-      overlay.classList.remove('hidden');
+      showOverlay();
       ringCall();
     }
     showBanner();
@@ -276,7 +305,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
 
   async function join(videoMode, existing = liveRoom()) {
     if (local) {
-      overlay.classList.remove('hidden');
+      showOverlay();
       return;
     }
     const user = getAuthUser();
@@ -292,7 +321,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     get('incomingCallControls').classList.add('hidden');
     get('activeCallControls').classList.remove('hidden');
     get('minimizeCallBtn').classList.remove('hidden');
-    overlay.classList.remove('hidden');
+    showOverlay();
     status.textContent = call.videoMode ? 'Opening camera and microphone…' : 'Opening microphone…';
     microphone.textContent = '🎙️';
     camera.textContent = '📷';
@@ -321,6 +350,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
       if (call.videoMode) {
         localVideo.srcObject = stream;
         localVideo.classList.remove('hidden');
+        updateMinimizedVideo();
       }
 
       const previousMembership = room?.members?.[user.uid]?.sessionId;
@@ -359,7 +389,8 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
   }
 
   bannerButton.addEventListener('click', () => {
-    if (liveRoom()) join(liveRoom().videoMode);
+    if (local) showOverlay();
+    else if (liveRoom()) join(liveRoom().videoMode);
   });
   get('startVoiceCallBtn').addEventListener('click', () => join(false));
   get('startVideoCallBtn').addEventListener('click', () => {

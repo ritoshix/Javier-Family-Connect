@@ -1,7 +1,7 @@
-const APP_BUILD = 45;
-const APP_RELEASE = '1.3.6';
+const APP_BUILD = 46;
+const APP_RELEASE = '1.3.7';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Family Room voice and video calls now support up to 10 people, including the caller."];
+const APP_NOTES = ["Minimize returns you to chat with a small video preview. Open call restores the full call screen."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
