@@ -1,5 +1,5 @@
 import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { ringCall, stopCallSound } from './app-sounds.js';
+import { callSoundNeedsTap, ringCall, stopCallSound, unlockCallSound } from './app-sounds.js';
 
 const RENEW_INTERVAL = 30_000;
 const MAX_PARTICIPANTS = 10;
@@ -44,6 +44,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
   const camera = get('toggleCamBtn');
   const microphone = get('toggleMicBtn');
   const flip = get('flipCamBtn');
+  const enableRingtone = get('enableIncomingRingtone');
 
   let accountUid;
   let unsubscribe;
@@ -95,6 +96,14 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     if (local !== call || !call.joined) return;
     const peers = [...call.peers.values()];
     const connected = peers.filter(link => link.peer.connectionState === 'connected').length;
+    const waitingForAnswer = call.startedHere && !peers.length &&
+      room?.callId === call.id && room.ringUntil > Date.now();
+    if (waitingForAnswer) {
+      status.textContent = 'Ringing · waiting for family to join…';
+      ringCall('outgoing');
+      return;
+    }
+    stopCallSound();
     if (connected) status.textContent = `Connected · ${connected + 1} in call`;
     else if (peers.some(link => !link.failed)) status.textContent = 'Connecting…';
     else if (peers.length) status.textContent = 'Could not connect to the others. Try another network.';
@@ -286,6 +295,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
       get('minimizeCallBtn').classList.add('hidden');
       showOverlay();
       ringCall();
+      enableRingtone.classList.toggle('hidden', !callSoundNeedsTap());
     }
     showBanner();
     if (current) {
@@ -314,7 +324,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     const user = getAuthUser();
     if (!user || user.uid !== accountUid) return;
     const call = { id: existing?.callId || 'group_' + crypto.randomUUID(), user, uid: user.uid,
-      sessionId: crypto.randomUUID(), videoMode: existing?.videoMode ?? videoMode, peers: new Map() };
+      sessionId: crypto.randomUUID(), videoMode: existing?.videoMode ?? videoMode, startedHere: !existing, peers: new Map() };
     local = call;
     grid.toggleAttribute('data-video-call', call.videoMode);
     incomingId = null;
@@ -408,6 +418,10 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
   });
   get('acceptCallBtn').addEventListener('click', () => {
     if (incomingId === liveRoom()?.callId) join(room.videoMode);
+  });
+  enableRingtone.addEventListener('click', async () => {
+    await unlockCallSound();
+    enableRingtone.classList.toggle('hidden', !callSoundNeedsTap());
   });
   get('declineCallBtn').addEventListener('click', () => closeLocal(false));
   get('endCallBtn').addEventListener('click', () => closeLocal());
