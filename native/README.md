@@ -15,4 +15,4 @@ The Kotlin and Swift signaling clients use the existing authenticated Family Roo
 - iOS has a CallKit controller for calls started or joined from the app. Merge the supplied plist keys into the app target. Connect its media callbacks to the WebRTC engine and forward CallKit audio activation to the engine.
 - Test Android with iPhone and each with the web client. Verify two-way audio after app switching and screen lock, return from an interruption, mute, leave, and cleanup. Add video Picture-in-Picture after voice passes these checks.
 
-Native WebRTC engines, app projects, and installable builds are pending. The platform controllers need to be compiled with their native SDKs and tested with the media engines on phones.
+The VoiceMedia classes create WebRTC audio peers, share a microphone track across peers, and release it at call end. The app projects must supply the WebRTC SDK and factory, wire up Firestore offers and answers and the membership heartbeat, and retain the call host while the app is backgrounded. Installable builds and phone tests are pending.

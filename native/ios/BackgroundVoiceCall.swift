@@ -8,11 +8,11 @@ final class BackgroundVoiceCall: NSObject, CXProviderDelegate {
     private let controller = CXCallController()
     private let startMedia: () -> Void
     private let stopMedia: () -> Void
-    private let audioActive: (Bool) -> Void
+    private let audioActive: (AVAudioSession, Bool) -> Void
     private var callID: UUID?
 
     init(startMedia: @escaping () -> Void, stopMedia: @escaping () -> Void,
-         audioActive: @escaping (Bool) -> Void) {
+         audioActive: @escaping (AVAudioSession, Bool) -> Void) {
         let configuration = CXProviderConfiguration()
         configuration.supportsVideo = false
         configuration.maximumCallGroups = 1
@@ -80,11 +80,11 @@ final class BackgroundVoiceCall: NSObject, CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
-        audioActive(callID != nil)
+        if callID != nil { audioActive(audioSession, true) }
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
-        audioActive(false)
+        audioActive(audioSession, false)
     }
 
     func providerDidReset(_ provider: CXProvider) { cleanup() }
@@ -92,7 +92,6 @@ final class BackgroundVoiceCall: NSObject, CXProviderDelegate {
     private func cleanup() {
         guard callID != nil else { return }
         callID = nil
-        audioActive(false)
         stopMedia()
     }
 }

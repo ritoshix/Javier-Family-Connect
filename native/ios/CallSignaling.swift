@@ -6,7 +6,7 @@ struct CallSignaling {
         let sessionId: String
     }
 
-    struct Participant {
+    struct Participant: Hashable {
         let uid: String
         let sessionId: String
     }
