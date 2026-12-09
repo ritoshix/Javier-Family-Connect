@@ -11,8 +11,8 @@ The Kotlin and Swift signaling clients use the existing authenticated Family Roo
 
 ## Platform integration and device tests
 
-- Android needs a native WebRTC engine and a microphone foreground service started from the visible call screen. Use an ongoing call notification with a return action and a leave action.
-- iOS needs a native WebRTC engine, a CallKit call, and a voice audio session activated through CallKit. Enable the audio background mode for active calls.
+- Android has a microphone foreground service and ongoing notification with return and leave actions. Merge the supplied manifest into an Android 8+ app, request microphone permission and Android 13+ notification permission, and implement the service’s `CallHost` on the Application to own the WebRTC session.
+- iOS has a CallKit controller for calls started or joined from the app. Merge the supplied plist keys into the app target. Connect its media callbacks to the WebRTC engine and forward CallKit audio activation to the engine.
 - Test Android with iPhone and each with the web client. Verify two-way audio after app switching and screen lock, return from an interruption, mute, leave, and cleanup. Add video Picture-in-Picture after voice passes these checks.
 
-The signaling files contain no service credentials. Native media, app projects, and installable builds are pending.
+Native WebRTC engines, app projects, and installable builds are pending. The platform controllers need to be compiled with their native SDKs and tested with the media engines on phones.
