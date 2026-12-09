@@ -1,7 +1,7 @@
-const APP_BUILD = 43;
-const APP_RELEASE = '1.3.4';
+const APP_BUILD = 44;
+const APP_RELEASE = '1.3.5';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Chat keeps loaded messages visible during temporary connection failures and retries when you return."];
+const APP_NOTES = ["Empty Family Room calls end immediately when the last person leaves, so you can start another call."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

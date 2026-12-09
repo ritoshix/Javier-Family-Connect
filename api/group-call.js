@@ -6,7 +6,7 @@ const { iceServersFor } = require('../server/call-config');
 
 const maxMembers = 4;
 const leaseMs = 90_000;
-const rejoinMs = 45_000;
+const ringMs = 45_000;
 const maxCallMs = 2 * 60 * 60 * 1000;
 const uidPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -50,8 +50,9 @@ async function updateGroup(db, uid, body, profileRef) {
     if (!activeAccount(profile)) return { status: 403 };
     const existing = groupSnapshot.data();
     const now = Date.now();
-    const usable = existing?.expiresAt > now && existing.hardExpiresAt > now;
     const members = { __proto__: null, ...existing?.members };
+    const usable = existing?.expiresAt > now && existing.hardExpiresAt > now &&
+      Object.values(members).some(entry => entry.validUntil.toMillis() > now);
     const member = members[uid];
     const validMember = member?.sessionId === sessionId && member.validUntil.toMillis() > now;
 
@@ -89,7 +90,7 @@ async function updateGroup(db, uid, body, profileRef) {
     const name = typeof profile.displayName === 'string' && profile.displayName.trim()
       ? profile.displayName.trim().slice(0, 100) : 'Family member';
     const current = action === 'startCall'
-      ? { callId, videoMode, from: { id: uid, name }, ringUntil: now + rejoinMs, hardExpiresAt: now + maxCallMs }
+      ? { callId, videoMode, from: { id: uid, name }, ringUntil: now + ringMs, hardExpiresAt: now + maxCallMs }
       : existing;
 
     if (action === 'joinCall' || action === 'startCall') {
@@ -112,7 +113,7 @@ async function updateGroup(db, uid, body, profileRef) {
     const live = Object.values(members);
     const expiresAt = live.length
       ? Math.max(...live.map(entry => entry.validUntil instanceof Date ? entry.validUntil.getTime() : entry.validUntil.toMillis()))
-      : Math.min(now + rejoinMs, current.hardExpiresAt);
+      : now;
     transaction.set(group, { ...current, members, expiresAt });
     if (history) {
       transaction.create(history, {

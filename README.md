@@ -95,7 +95,7 @@ The footer shows the version currently loaded. The app shows a short notice with
 
 ## Family Room voice and video calls
 
-A Family Room call supports up to four accounts at once. The top banner shows the active call and the current participant count. **Minimize** keeps the connection open while you read chat. **Leave call** ends only your connection. Use **Rejoin** while the call is still active. The room remains available briefly after the last person leaves. The server writes join and leave events to the Family Room and expires disconnected sessions after 90 seconds. Newer sessions replace older sessions for the same account.
+A Family Room call supports up to four accounts at once. The top banner shows the active call and the current participant count. **Minimize** keeps the connection open while you read chat. **Leave call** ends only your connection. Use **Rejoin** while the call is still active. The call ends when the last person leaves. The server writes join and leave events to the Family Room and expires disconnected sessions after 90 seconds. Newer sessions replace older sessions for the same account.
 
 **Call History** shows the latest 25 Family Room calls started since v1.2.5, with call type, initiator, and start time. Only approved family members can read the list.
 

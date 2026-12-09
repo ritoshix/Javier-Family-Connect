@@ -64,7 +64,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
   }
 
   function liveRoom() {
-    return room?.expiresAt > Date.now() ? room : null;
+    return room?.expiresAt > Date.now() && participants(room).length ? room : null;
   }
 
   function participants(group) {

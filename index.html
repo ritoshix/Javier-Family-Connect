@@ -219,7 +219,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="43">1.3.4</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="44">1.3.5</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -310,7 +310,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Chat keeps loaded messages visible during temporary connection failures and retries when you return."];
+      const releaseNotes = ["Empty Family Room calls end immediately when the last person leaves, so you can start another call."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -740,6 +740,7 @@
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
     const releaseHistory = [
+      ["1.3.5", ["Empty Family Room calls end immediately when the last person leaves, so you can start another call."]],
       ["1.3.4", ["Chat keeps loaded messages visible during temporary connection failures and retries when you return."]],
       ["1.3.3", ["Update now keeps your current chat and restores saved drafts after the reload."]],
       ["1.3.2", ["The app restores unsent drafts after a reload in the same tab and keeps each chat’s draft separate."]],
