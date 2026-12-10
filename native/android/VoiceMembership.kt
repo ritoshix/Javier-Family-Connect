@@ -14,9 +14,9 @@ class VoiceMembership(
     private val uid: String,
     private val session: CallSignaling.Session,
     private val updatePeers: (Set<CallSignaling.Participant>) -> Unit,
-    private val onEnded: (Exception?) -> Unit
+    private val onEnded: (Exception?) -> Unit,
+    private val worker: ScheduledThreadPoolExecutor = ScheduledThreadPoolExecutor(1)
 ) {
-    private val worker = ScheduledThreadPoolExecutor(1)
     private var registration: ListenerRegistration? = null
     private var started = false
     private var ended = false
