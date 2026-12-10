@@ -1,7 +1,7 @@
-const APP_BUILD = 48;
-const APP_RELEASE = '1.3.9';
+const APP_BUILD = 49;
+const APP_RELEASE = '1.4.0';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Group video tiles automatically reflow when people join or leave.", "Choose and preview in-app sounds, and hear a ringing tone while waiting for someone to join.", "Incoming calls offer an Enable sound button when the browser blocks their ringtone."];
+const APP_NOTES = ["Open Settings from the gear icon to install the app, manage alerts, or change sounds."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

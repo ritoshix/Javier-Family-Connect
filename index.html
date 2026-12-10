@@ -173,11 +173,9 @@
 
     <div class="ml-auto flex items-center gap-1.5 shrink-0">
       <button id="adminDashboardBtn" class="hidden px-2.5 py-1.5 rounded-xl bg-white text-indigo-700 text-xs font-bold shadow-sm" type="button">Admin</button>
-      <button id="enablePushBtn" class="px-2.5 py-1.5 rounded-xl bg-amber-400 text-slate-950 hover:bg-amber-300 text-xs font-bold transition" title="Enable Background Alerts">
-        🔔 Alerts
-      </button>
-      <button id="headerInstallBtn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold transition">
-        Install
+      <button id="openAppSettings" type="button" aria-label="Settings" aria-haspopup="dialog"
+        class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15 text-xl hover:bg-white/25">
+        <span aria-hidden="true">⚙︎</span>
       </button>
       <div id="lockedUserBadge" class="flex items-center gap-1.5 bg-indigo-800/80 border border-indigo-400/30 px-2.5 py-1.5 rounded-full text-xs font-semibold" title="Signed-in family account">
         <span id="badgeEmoji">🛡️</span>
@@ -251,8 +249,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="48">1.3.9</span>
-      <button id="openSoundSettings" type="button" class="ml-1 font-semibold text-indigo-700 underline">Sounds</button>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="49">1.4.0</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -305,11 +302,11 @@
       <div class="space-y-2.5 text-xs">
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
           <div class="font-bold text-slate-800">🤖 Android (Chrome)</div>
-          <p class="text-slate-600 mt-0.5">Tap <strong>⋮ Menu → Install app</strong>, then tap <strong>🔔 Alerts</strong> in the top bar and allow notifications.</p>
+          <p class="text-slate-600 mt-0.5">Tap <strong>⋮ Menu → Install app</strong>, then open <strong>Settings → Background alerts</strong> and allow notifications.</p>
         </div>
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
           <div class="font-bold text-slate-800">🍎 iPhone / iPad (iOS or iPadOS 16.4+)</div>
-          <p class="text-slate-600 mt-0.5">In Safari, tap <strong>Share → Add to Home Screen</strong>. Open the Home Screen icon, tap <strong>🔔 Alerts</strong>, and choose <strong>Allow</strong>.</p>
+          <p class="text-slate-600 mt-0.5">In Safari, tap <strong>Share → Add to Home Screen</strong>. Open the Home Screen icon, open <strong>Settings → Background alerts</strong>, and choose <strong>Allow</strong>.</p>
         </div>
       </div>
       <button id="closeInstallModalBottom" class="w-full py-3 rounded-2xl bg-indigo-600 text-white font-bold text-sm">Got It</button>
@@ -326,6 +323,21 @@
     </div>
     <p id="callHistoryStatus" role="status" class="mt-3 text-sm text-slate-600"></p>
     <ol id="callHistoryList" class="mt-2 divide-y divide-slate-200"></ol>
+  </dialog>
+
+  <dialog id="appSettings" aria-labelledby="appSettingsTitle"
+    class="m-auto w-11/12 max-w-sm rounded-3xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/60">
+    <div class="mb-3 flex items-center justify-between gap-3">
+      <h2 id="appSettingsTitle" class="text-lg font-bold">Settings</h2>
+      <form method="dialog">
+        <button class="rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold" autofocus>Close</button>
+      </form>
+    </div>
+    <div class="space-y-2 text-sm font-semibold">
+      <button id="headerInstallBtn" type="button" class="block w-full rounded-xl bg-slate-100 px-3 py-3 text-left hover:bg-slate-200">Install app</button>
+      <button id="openSoundSettings" type="button" class="block w-full rounded-xl bg-slate-100 px-3 py-3 text-left hover:bg-slate-200">Sounds</button>
+      <button id="enablePushBtn" type="button" class="block w-full rounded-xl bg-amber-400 px-3 py-3 text-left text-slate-950 disabled:opacity-60">Background alerts</button>
+    </div>
   </dialog>
 
   <dialog id="soundSettings" aria-labelledby="soundSettingsTitle"
@@ -367,7 +379,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Group video tiles automatically reflow when people join or leave.", "Choose and preview in-app sounds, and hear a ringing tone while waiting for someone to join.", "Incoming calls offer an Enable sound button when the browser blocks their ringtone."];
+      const releaseNotes = ["Open Settings from the gear icon to install the app, manage alerts, or change sounds."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -503,6 +515,13 @@
     import { createPresence, FAMILY_ROLES, familyRoleDetails, isActiveProfile, rosterFields } from "./presence.js";
     import { createGroupCalls } from "./group-call.js";
     import { playMessageSound, setupSoundSettings } from "./app-sounds.js";
+    const appSettings = document.getElementById('appSettings');
+    document.getElementById('openAppSettings').addEventListener('click', () => appSettings.showModal());
+    appSettings.addEventListener('click', event => {
+      if (event.target.closest('#headerInstallBtn, #openSoundSettings, #enablePushBtn')) appSettings.close();
+    }, { capture: true });
+    appSettings.addEventListener('close', scheduleReadReceipt);
+    document.getElementById('soundSettings').addEventListener('close', scheduleReadReceipt);
     setupSoundSettings();
     const firebaseApp = initializeApp(firebaseConfig);
     const auth = getAuth(firebaseApp);
@@ -798,6 +817,7 @@
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
     const releaseHistory = [
+      ["1.4.0", ["Open Settings from the gear icon to install the app, manage alerts, or change sounds."]],
       ["1.3.9", ["Group video tiles automatically reflow when people join or leave.", "Choose and preview in-app sounds, and hear a ringing tone while waiting for someone to join.", "Incoming calls offer an Enable sound button when the browser blocks their ringtone."]],
       ["1.3.8", ["Group video tiles resize to fit the screen, with your own video visible alongside everyone else."]],
       ["1.3.7", ["Minimize returns you to chat with a small video preview. Open call restores the full call screen."]],
@@ -1020,7 +1040,7 @@
     function setAlertsState(state, message = '') {
       const button = document.getElementById('enablePushBtn');
       const status = document.getElementById('pushStatus');
-      button.textContent = state === 'on' ? '🔔 On' : state === 'connecting' ? 'Connecting…' : '🔔 Alerts';
+      button.textContent = state === 'on' ? 'Background alerts · On' : state === 'connecting' ? 'Background alerts · Connecting…' : 'Background alerts';
       button.disabled = state === 'connecting';
       button.classList.toggle('bg-emerald-400', state === 'on');
       button.classList.toggle('bg-amber-400', state !== 'on');
@@ -1137,7 +1157,7 @@
           permission = await Notification.requestPermission();
         } catch (error) {
           console.warn('Notification permission request failed:', error.name);
-          setAlertsState('off', 'Your browser could not open the notification prompt. Reopen the app and tap Alerts again.');
+          setAlertsState('off', 'Your browser could not open the notification prompt. Reopen the app and open Settings and tap Background alerts again.');
           return;
         }
       }
@@ -1146,7 +1166,7 @@
           ? 'On your iPhone or iPad, open Settings → Notifications → Javier Family Connect and turn on Allow Notifications.'
           : permission === 'denied'
             ? 'Allow notifications for this app in your device or browser settings.'
-            : 'Tap Alerts again when you’re ready to allow notifications.';
+            : 'Open Settings and tap Background alerts when you’re ready to allow notifications.';
         setAlertsState('off', message);
         return;
       }
