@@ -23,7 +23,7 @@ final class BackgroundVoiceCall: NSObject, CXProviderDelegate {
         self.stopMedia = stopMedia
         self.audioActive = audioActive
         super.init()
-        provider.setDelegate(self, queue: nil)
+        provider.setDelegate(self, queue: .main)
     }
 
     /// Call on the main queue after a user starts or joins the room.
@@ -54,9 +54,9 @@ final class BackgroundVoiceCall: NSObject, CXProviderDelegate {
         provider.reportOutgoingCall(with: id, connectedAt: Date())
     }
 
-    func failed() {
+    func ended(reason: CXCallEndedReason) {
         guard let id = callID else { return }
-        provider.reportCall(with: id, endedAt: Date(), reason: .failed)
+        provider.reportCall(with: id, endedAt: Date(), reason: reason)
         cleanup()
     }
 
