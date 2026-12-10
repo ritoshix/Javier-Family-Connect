@@ -1,7 +1,7 @@
-const APP_BUILD = 49;
-const APP_RELEASE = '1.4.0';
+const APP_BUILD = 50;
+const APP_RELEASE = '1.4.1';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Open Settings from the gear icon to install the app, manage alerts, or change sounds."];
+const APP_NOTES = ["Video calls adjust outgoing quality as people join or leave to reduce data use in larger calls."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

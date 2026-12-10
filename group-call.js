@@ -4,6 +4,39 @@ import { callSoundNeedsTap, ringCall, stopCallSound, unlockCallSound } from './a
 const RENEW_INTERVAL = 30_000;
 const MAX_PARTICIPANTS = 10;
 const ICE_TIMEOUT = 8_000;
+const VIDEO_PROFILES = [
+  { maxBitrate: 650_000, maxFramerate: 24, scaleResolutionDownBy: 1 },
+  { maxBitrate: 380_000, maxFramerate: 18, scaleResolutionDownBy: 1.25 },
+  { maxBitrate: 230_000, maxFramerate: 15, scaleResolutionDownBy: 1.5 },
+  { maxBitrate: 150_000, maxFramerate: 12, scaleResolutionDownBy: 2 }
+];
+
+function videoProfile(participantCount, connection) {
+  const tier = participantCount > 6 ? 3 : participantCount > 4 ? 2 : participantCount > 2 ? 1 : 0;
+  const constrained = connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
+  return VIDEO_PROFILES[Math.min(3, tier + Number(!!constrained))];
+}
+
+function videoConstraints(facingMode) {
+  return { facingMode, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 20, max: 24 } };
+}
+
+async function applyVideoProfile(sender, quality) {
+  const params = sender.getParameters();
+  if (!params.encodings?.length) return false;
+  for (const encoding of params.encodings) Object.assign(encoding, quality);
+  try {
+    await sender.setParameters(params);
+  } catch {
+    // Some browsers accept bitrate limits but reject frame rate or resolution changes.
+    const fallback = sender.getParameters();
+    if (!fallback.encodings?.length) return false;
+    for (const encoding of fallback.encodings) encoding.maxBitrate = quality.maxBitrate;
+    await sender.setParameters(fallback);
+  }
+  return true;
+}
+
 const peerKey = (id, local, other) => {
   const [first, second] = local.uid < other.uid ? [local, other] : [other, local];
   return [id, first.uid, second.uid, first.sessionId, second.sessionId].join('~');
@@ -165,6 +198,29 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     if (!result?.ok) throw new Error('Could not send group-call description');
   }
 
+  async function tuneVideo(call, link) {
+    const quality = call.videoQuality;
+    if (local !== call || link.failed || link.peer.connectionState !== 'connected' ||
+        !quality || link.appliedQuality === quality || link.adjustingVideo) return;
+    const sender = link.peer.getSenders().find(item => item.track?.kind === 'video');
+    if (!sender || typeof sender.setParameters !== 'function') return;
+    link.adjustingVideo = true;
+    try {
+      link.appliedQuality = await applyVideoProfile(sender, quality) ? quality : undefined;
+    } catch {
+      // Unsupported tuning must not interrupt the live call.
+    } finally {
+      link.adjustingVideo = false;
+      if (call.videoQuality !== quality) tuneVideo(call, link);
+    }
+  }
+
+  function tuneRoomVideo(call) {
+    if (!call.videoMode) return;
+    call.videoQuality = videoProfile(call.peers.size + 1, navigator.connection);
+    for (const link of call.peers.values()) tuneVideo(call, link);
+  }
+
   function openPeer(call, member) {
     const peer = new RTCPeerConnection({ iceServers: call.iceServers });
     const link = { peer, member };
@@ -175,7 +231,10 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     const key = peerKey(call.id, call, member);
     link.timeout = setTimeout(() => failPeer(call, link), 35_000);
     peer.addEventListener('connectionstatechange', () => {
-      if (peer.connectionState === 'connected') clearTimeout(link.timeout);
+      if (peer.connectionState === 'connected') {
+        clearTimeout(link.timeout);
+        tuneVideo(call, link);
+      }
       if (peer.connectionState === 'failed') failPeer(call, link);
       updateCallStatus(call);
     });
@@ -214,6 +273,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     for (const member of otherMembers.values()) {
       if (!call.peers.has(member.uid)) openPeer(call, member);
     }
+    tuneRoomVideo(call);
     updateCallStatus(call);
   }
 
@@ -347,7 +407,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     try {
       if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) throw new Error('Calls unsupported');
       const media = navigator.mediaDevices.getUserMedia({
-        audio: true, video: call.videoMode ? { facingMode } : false
+        audio: true, video: call.videoMode ? videoConstraints(facingMode) : false
       }).then(stream => {
         if (local !== call) {
           stream.getTracks().forEach(track => track.stop());
@@ -449,7 +509,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
     let replacement;
     try {
       const next = facingMode === 'user' ? 'environment' : 'user';
-      replacement = await navigator.mediaDevices.getUserMedia({ video: { facingMode: next } });
+      replacement = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(next) });
       const track = replacement.getVideoTracks()[0];
       if (!track || local !== call) return;
       track.enabled = !call.cameraOff;
@@ -472,6 +532,10 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
       replacement?.getTracks().forEach(track => track.stop());
       flip.disabled = false;
     }
+  });
+
+  navigator.connection?.addEventListener('change', () => {
+    if (local) tuneRoomVideo(local);
   });
 
   return {
