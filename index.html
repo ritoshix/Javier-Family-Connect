@@ -148,6 +148,10 @@
         <div class="rounded-2xl bg-amber-50 p-3"><div class="text-[10px] font-semibold text-amber-700">PENDING</div><div id="adminPendingCount" class="text-xl font-bold text-amber-950">—</div></div>
         <div class="rounded-2xl bg-emerald-50 p-3"><div class="text-[10px] font-semibold text-emerald-700">ACTIVE</div><div id="adminActiveCount" class="text-xl font-bold text-emerald-950">—</div></div>
       </div>
+      <details id="adminLocation" class="mx-4 mb-2 shrink-0 rounded-xl border border-slate-200 text-sm">
+        <summary class="cursor-pointer px-3 py-2 font-semibold">Location</summary>
+        <div id="adminLocations" class="max-h-[30dvh] space-y-2 overflow-y-auto px-3 pb-3" role="status"></div>
+      </details>
       <details class="mx-4 mb-2 shrink-0 rounded-xl border border-slate-200 text-sm">
         <summary id="adminReleaseHistorySummary" class="cursor-pointer px-3 py-2 font-semibold text-slate-800">Release History</summary>
         <div id="adminReleaseHistory" class="max-h-[35dvh] space-y-2 overflow-y-auto px-3 pb-3"></div>
@@ -191,6 +195,11 @@
   </div>
 
   <p id="pushStatus" role="status" class="hidden shrink-0 bg-amber-50 px-4 py-2 text-xs text-amber-900"></p>
+
+  <div id="locationSharingBanner" class="hidden shrink-0 items-center justify-between gap-2 bg-indigo-50 px-3 py-1.5 text-xs text-indigo-900">
+    <span id="locationSharingStatus" role="status"></span>
+    <button id="stopLocationSharing" type="button" class="font-semibold underline">Stop sharing</button>
+  </div>
 
   <!-- WHO'S ONLINE PRESENCE BAR -->
   <section aria-label="Family Online Status" class="bg-slate-900 text-white px-3.5 py-2.5 flex items-center gap-2.5 overflow-x-auto shrink-0 border-b border-slate-800">
@@ -249,7 +258,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="50">1.4.1</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="51">1.4.2</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -260,6 +269,7 @@
       <div>
         <span id="callModeBadge" class="px-3 py-1 rounded-full bg-indigo-600/40 border border-indigo-400/30 text-xs font-semibold">Video Call</span>
         <h2 id="callPeerTitle" class="text-2xl font-bold mt-2">Family Room</h2>
+        <p id="callLocationSharing" class="hidden text-xs text-indigo-200">Location sharing on</p>
         <p id="callStatusText" class="text-sm text-slate-300 mt-0.5">Calling...</p>
       </div>
       <button id="minimizeCallBtn" type="button" class="shrink-0 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold">Minimize</button>
@@ -336,6 +346,9 @@
     <div class="space-y-2 text-sm font-semibold">
       <button id="headerInstallBtn" type="button" class="block w-full rounded-xl bg-slate-100 px-3 py-3 text-left hover:bg-slate-200">Install app</button>
       <button id="openSoundSettings" type="button" class="block w-full rounded-xl bg-slate-100 px-3 py-3 text-left hover:bg-slate-200">Sounds</button>
+      <button id="toggleLocationSharing" type="button" class="block w-full rounded-xl bg-slate-100 px-3 py-3 text-left">Start location sharing</button>
+      <p class="px-1 text-xs font-normal text-slate-600">The family admin can see your latest location. Updates run about every 10 minutes while this app is open.</p>
+      <p id="locationSettingsStatus" role="status" class="px-1 text-xs text-rose-700"></p>
       <button id="enablePushBtn" type="button" class="block w-full rounded-xl bg-amber-400 px-3 py-3 text-left text-slate-950 disabled:opacity-60">Background alerts</button>
     </div>
   </dialog>
@@ -379,7 +392,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Video calls adjust outgoing quality as people join or leave to reduce data use in larger calls."];
+      const releaseNotes = ["Opt-in Location Sharing shows the latest shared location in the Admin Panel."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -649,6 +662,8 @@
     authSignOutBtn.addEventListener('click', signOutFamilyAccount);
 
     function clearFamilySession() {
+      resetLocationSharing();
+      closeAdminLocations();
       stopTyping();
       closeMentions();
       watchTyping(null);
@@ -715,6 +730,7 @@
       authGate.classList.add('hidden');
       watchUnreadRooms();
       presence.start(firebaseUser.uid);
+      restoreLocationSharing(firebaseUser.uid);
       checkPushBanner();
       groupCalls.start(firebaseUser.uid);
       chatAlertRetryTimer = setInterval(() => {
@@ -817,6 +833,7 @@
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
     const releaseHistory = [
+      ["1.4.2", ["Opt-in Location Sharing shows the latest shared location in the Admin Panel."]],
       ["1.4.1", ["Video calls adjust outgoing quality as people join or leave to reduce data use in larger calls."]],
       ["1.4.0", ["Open Settings from the gear icon to install the app, manage alerts, or change sounds."]],
       ["1.3.9", ["Group video tiles automatically reflow when people join or leave.", "Choose and preview in-app sounds, and hear a ringing tone while waiting for someone to join.", "Incoming calls offer an Enable sound button when the browser blocks their ringtone."]],
@@ -893,6 +910,7 @@
       try {
         const snapshot = await getDocs(collection(db, 'users'));
         const members = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+        adminLocationNames = new Map(members.map(member => [member.id, member.displayName]));
         const pendingCount = members.filter((m) => m.status === 'pending').length;
         const activeCount = members.filter((m) => m.status === 'active').length;
         document.getElementById('adminTotalCount').textContent = members.length;
@@ -967,9 +985,59 @@
       }
     }
 
+    const adminLocation = document.getElementById('adminLocation');
+    const adminLocations = document.getElementById('adminLocations');
+    let adminLocationNames = new Map();
+    let stopAdminLocationListener;
+
+    function closeAdminLocations() {
+      stopAdminLocationListener?.();
+      stopAdminLocationListener = null;
+      adminLocation.open = false;
+      adminLocations.replaceChildren();
+      adminLocationNames = new Map();
+    }
+
+    adminLocation.addEventListener('toggle', () => {
+      stopAdminLocationListener?.();
+      stopAdminLocationListener = null;
+      adminLocations.replaceChildren();
+      if (!adminLocation.open || adminDashboardModal.classList.contains('hidden') ||
+          currentUser?.accountRole !== 'admin' || auth.currentUser?.uid !== currentUser.uid) return;
+      adminLocations.textContent = 'Loading shared locations…';
+      stopAdminLocationListener = onSnapshot(collection(db, 'sharedLocations'), { includeMetadataChanges: true }, snapshot => {
+        if (snapshot.metadata.fromCache) {
+          adminLocations.textContent = 'Connect to load shared locations.';
+          return;
+        }
+        if (snapshot.empty) {
+          adminLocations.textContent = 'No family members are sharing a location yet.';
+          return;
+        }
+        adminLocations.replaceChildren(...snapshot.docs.map(item => {
+          const { latitude, longitude, accuracy, updatedAt } = item.data();
+          const row = document.createElement('div');
+          const name = document.createElement('strong');
+          name.textContent = adminLocationNames.get(item.id) ||
+            familyPresence.find(member => member.uid === item.id)?.displayName || 'Family member';
+          const info = document.createElement('p');
+          info.textContent = `Last update ${updatedAt?.toDate().toLocaleString() || 'pending'} · Accuracy about ${Math.round(accuracy)} m`;
+          const map = document.createElement('a');
+          map.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(latitude + ',' + longitude);
+          map.target = '_blank';
+          map.rel = 'noopener noreferrer';
+          map.className = 'font-semibold text-indigo-700 underline';
+          map.textContent = 'Open map';
+          row.append(name, info, map);
+          return row;
+        }));
+      }, () => { adminLocations.textContent = 'Shared locations could not be loaded.'; });
+    });
+
     document.getElementById('adminDashboardBtn').addEventListener('click', openAdminDashboard);
     function closeAdminDashboard() {
       adminDashboardModal.classList.add('hidden');
+      closeAdminLocations();
       scheduleReadReceipt();
     }
 
@@ -2030,6 +2098,133 @@
       if (roomHistory?.connection === 'connected') roomHistory.connection = 'connecting';
       renderChatConnection();
       presence.refresh();
+    });
+
+    const locationToggle = document.getElementById('toggleLocationSharing');
+    const locationBanner = document.getElementById('locationSharingBanner');
+    const locationStatus = document.getElementById('locationSharingStatus');
+    const locationSettingsStatus = document.getElementById('locationSettingsStatus');
+    const locationInterval = 10 * 60_000;
+    let locationSharing;
+    let locationTimer;
+
+    function locationPreference(uid) { return 'jfc_location_opt_in:' + uid; }
+
+    function renderLocationSharing(message = '') {
+      locationToggle.textContent = locationSharing ? 'Stop location sharing' : 'Start location sharing';
+      locationBanner.classList.toggle('hidden', !locationSharing);
+      locationBanner.classList.toggle('flex', !!locationSharing);
+      document.getElementById('callLocationSharing').classList.toggle('hidden', !locationSharing);
+      locationStatus.textContent = locationSharing ? 'Location sharing on' + (message ? ' · ' + message : '') : '';
+    }
+
+    function resetLocationSharing() {
+      locationSharing = null;
+      clearTimeout(locationTimer);
+      locationSettingsStatus.textContent = '';
+      renderLocationSharing();
+    }
+
+    function restoreLocationSharing(uid) {
+      if (!navigator.geolocation) return;
+      try {
+        if (localStorage.getItem(locationPreference(uid)) !== 'on') return;
+      } catch { return; }
+      locationSharing = { uid, nextUpdate: 0 };
+      refreshSharedLocation();
+    }
+
+    function stopSharedLocation() {
+      const state = locationSharing;
+      if (!state) return;
+      resetLocationSharing();
+      try { localStorage.removeItem(locationPreference(state.uid)); } catch {}
+      if (auth.currentUser?.uid === state.uid) {
+        if (!navigator.onLine) locationSettingsStatus.textContent = 'Sharing stopped. The last location will be removed when you reconnect.';
+        deleteDoc(doc(db, 'sharedLocations', state.uid)).then(() => {
+          if (!locationSharing && currentUser?.uid === state.uid &&
+              locationSettingsStatus.textContent.includes('when you reconnect')) locationSettingsStatus.textContent = '';
+        }).catch(() => {
+          if (!locationSharing && currentUser?.uid === state.uid) {
+            locationSettingsStatus.textContent = 'Sharing stopped. The last saved location could not be removed.';
+          }
+        });
+      }
+    }
+
+    function refreshSharedLocation() {
+      clearTimeout(locationTimer);
+      const state = locationSharing;
+      if (!state || currentUser?.uid !== state.uid || auth.currentUser?.uid !== state.uid) return;
+      if (document.hidden || !navigator.onLine) {
+        renderLocationSharing('Updates paused');
+        return;
+      }
+      if (state.pending) return;
+      const remaining = state.nextUpdate - Date.now();
+      if (remaining > 0) {
+        if (locationStatus.textContent.endsWith('Updates paused')) renderLocationSharing();
+        locationTimer = setTimeout(refreshSharedLocation, remaining);
+        return;
+      }
+      state.pending = true;
+      state.nextUpdate = Date.now() + locationInterval;
+      renderLocationSharing('Getting location…');
+      navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+        if (locationSharing !== state) return;
+        try {
+          if (document.hidden || !navigator.onLine || auth.currentUser?.uid !== state.uid) {
+            state.nextUpdate = 0;
+            return;
+          }
+          await setDoc(doc(db, 'sharedLocations', state.uid), {
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            accuracy: coords.accuracy,
+            updatedAt: serverTimestamp()
+          });
+          if (locationSharing === state) renderLocationSharing('Location updated');
+        } catch {
+          if (locationSharing === state) renderLocationSharing('Could not send update');
+        } finally {
+          state.pending = false;
+          if (locationSharing === state) refreshSharedLocation();
+        }
+      }, error => {
+        if (locationSharing !== state) return;
+        state.pending = false;
+        if (error.code === 1) {
+          stopSharedLocation();
+          locationSettingsStatus.textContent = 'Allow location access in your browser settings to share.';
+          return;
+        }
+        renderLocationSharing('Location unavailable');
+        refreshSharedLocation();
+      }, { maximumAge: 0, timeout: 15_000 });
+    }
+
+    locationToggle.addEventListener('click', () => {
+      if (locationSharing) { stopSharedLocation(); return; }
+      const uid = currentUser?.uid;
+      if (!uid || auth.currentUser?.uid !== uid) return;
+      if (!navigator.geolocation) {
+        locationSettingsStatus.textContent = 'Location access is unavailable on this device.';
+        return;
+      }
+      locationSettingsStatus.textContent = '';
+      try { localStorage.setItem(locationPreference(uid), 'on'); } catch {}
+      locationSharing = { uid, nextUpdate: 0 };
+      refreshSharedLocation();
+    });
+    document.getElementById('stopLocationSharing').addEventListener('click', stopSharedLocation);
+    document.addEventListener('visibilitychange', refreshSharedLocation);
+    window.addEventListener('online', refreshSharedLocation);
+    window.addEventListener('offline', refreshSharedLocation);
+    window.addEventListener('storage', event => {
+      const uid = currentUser?.uid;
+      if (!uid || event.key !== locationPreference(uid)) return;
+      if (event.newValue !== 'on') resetLocationSharing();
+      else if (!locationSharing) restoreLocationSharing(uid);
     });
 
     const typingIndicator = document.getElementById('typingIndicator');

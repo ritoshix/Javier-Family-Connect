@@ -1,7 +1,7 @@
-const APP_BUILD = 50;
-const APP_RELEASE = '1.4.1';
+const APP_BUILD = 51;
+const APP_RELEASE = '1.4.2';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Video calls adjust outgoing quality as people join or leave to reduce data use in larger calls."];
+const APP_NOTES = ["Opt-in Location Sharing shows the latest shared location in the Admin Panel."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',

@@ -287,6 +287,19 @@ service cloud.firestore {
           resource.data.get("calleeId", "") == request.auth.uid);
     }
 
+    match /sharedLocations/{uid} {
+      allow read: if isAdmin() && isActiveMember();
+      allow create, update: if isActiveMember() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(["latitude", "longitude", "accuracy", "updatedAt"])
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90 && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180 && request.resource.data.longitude <= 180
+        && request.resource.data.accuracy is number && request.resource.data.accuracy >= 0
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
     match /groupCallHistory/{callId} {
       allow list: if isActiveMember() && request.query.limit <= 25;
     }
