@@ -1,4 +1,4 @@
-import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+import { doc, getDocFromServer, onSnapshot } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import { callSoundNeedsTap, ringCall, stopCallSound, unlockCallSound } from './app-sounds.js';
 
 const RENEW_INTERVAL = 30_000;
@@ -82,6 +82,7 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
   let accountUid;
   let unsubscribe;
   let room;
+  let roomRevision = 0;
   let local;
   let lastRung;
   let lastJoined;
@@ -543,11 +544,28 @@ export function createGroupCalls({ db, getAuthUser, selectFamily, onOverlayClose
       accountUid = uid;
       unsubscribe = onSnapshot(doc(db, 'groupCallSignals', 'family'), { includeMetadataChanges: true }, snapshot => {
         if (accountUid !== uid || snapshot.metadata.fromCache) return;
+        roomRevision++;
         room = snapshot.data();
         updateRoom();
       }, error => console.warn('Group call signal unavailable:', error.code));
     },
+    async refreshIncoming(callId) {
+      if (!accountUid || !callId || local || document.hidden || lastRung === callId) return;
+      const uid = accountUid;
+      const revision = roomRevision;
+      try {
+        const snapshot = await getDocFromServer(doc(db, 'groupCallSignals', 'family'));
+        const current = snapshot.data();
+        if (accountUid !== uid || revision !== roomRevision || current?.callId !== callId) return;
+        roomRevision++;
+        room = current;
+        updateRoom();
+      } catch {
+        // The normal room listener can still receive the call after reconnecting.
+      }
+    },
     stop() {
+      roomRevision++;
       accountUid = null;
       room = null;
       lastRung = null;

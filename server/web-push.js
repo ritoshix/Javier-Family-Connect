@@ -22,7 +22,7 @@ function getVapidDetails() {
   };
 }
 
-async function notifyDevice(device, payload, vapidDetails, ttl = 300) {
+async function notifyDevice(device, payload, vapidDetails, ttl = 300, urgency = "normal") {
   const { endpoint, keys } = device.data();
   if (!supportedEndpoint(endpoint)) {
     console.warn('Push skipped: unsupported endpoint provider');
@@ -30,7 +30,7 @@ async function notifyDevice(device, payload, vapidDetails, ttl = 300) {
   }
   try {
     await webPush.sendNotification({ endpoint, keys }, payload, {
-      TTL: ttl, timeout: 5000, vapidDetails
+      TTL: ttl, urgency, timeout: 5000, vapidDetails
     });
     return true;
   } catch (error) {

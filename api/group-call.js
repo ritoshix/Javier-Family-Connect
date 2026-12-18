@@ -125,7 +125,10 @@ async function updateGroup(db, uid, body, profileRef) {
 }
 
 async function sendCallAlerts(db, call, vapid) {
-  if (!vapid.publicKey || !vapid.privateKey) return;
+  if (!vapid.publicKey || !vapid.privateKey) {
+    console.warn('Call push skipped: missing VAPID configuration');
+    return;
+  }
   const users = await db.collection('users').where('status', '==', 'active').get();
   const devices = await Promise.all(users.docs
     .filter(member => member.id !== call.from.id && activeAccount(member.data()))
@@ -135,8 +138,15 @@ async function sendCallAlerts(db, call, vapid) {
     body: `${call.from.name} started a call in the Family Room.`,
     channel: 'family', callId: call.callId, videoMode: call.videoMode
   });
-  await Promise.all(devices.flatMap(snapshot => snapshot.docs)
-    .map(device => notifyDevice(device, payload, vapid, 45)));
+  const registered = devices.flatMap(snapshot => snapshot.docs);
+  if (!registered.length) {
+    console.info('Call push skipped: no registered recipient devices');
+    return;
+  }
+  const ttl = Math.floor((call.ringUntil - Date.now()) / 1000);
+  if (ttl <= 0) return;
+  const results = await Promise.all(registered.map(device => notifyDevice(device, payload, vapid, ttl, 'high')));
+  console.info('Call push dispatch', { registered: registered.length, accepted: results.filter(Boolean).length });
 }
 
 module.exports = async (req, res) => {

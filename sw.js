@@ -1,7 +1,7 @@
-const APP_BUILD = 51;
-const APP_RELEASE = '1.4.2';
+const APP_BUILD = 52;
+const APP_RELEASE = '1.4.3';
 const SHELL_TIMEOUT_MS = 4_000;
-const APP_NOTES = ["Opt-in Location Sharing shows the latest shared location in the Admin Panel."];
+const APP_NOTES = ["Incoming calls use urgent background alerts and can refresh the call screen when a push arrives."];
 const CACHE_NAME = `javier-connect-v${APP_BUILD}`;
 const ASSETS = [
   './',
@@ -119,13 +119,19 @@ self.addEventListener('push', (event) => {
   };
 
   event.waitUntil((async () => {
-    if (!isCall && payload.messageId) {
-      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (const client of windows) {
-        if (client.visibilityState === 'visible') {
-          client.postMessage({ type: 'CHAT_PUSH_SOUND', messageId: payload.messageId });
+    try {
+      if (isCall || payload.messageId) {
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of windows) {
+          if (client.visibilityState === 'visible') {
+            client.postMessage(isCall
+              ? { type: 'CALL_PUSH', callId: payload.callId }
+              : { type: 'CHAT_PUSH_SOUND', messageId: payload.messageId });
+          }
         }
       }
+    } catch {
+      // A page could disappear while receiving the message. Still show the OS alert.
     }
     await self.registration.showNotification(payload.title, options);
   })());

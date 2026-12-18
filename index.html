@@ -258,7 +258,7 @@
       </button>
     </form>
     <p id="appCredit" class="text-center text-[11px] text-slate-500">
-      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="51">1.4.2</span>
+      All rights reserved · Made by Christian Javier · v<span id="appVersion" data-build="52">1.4.3</span>
       <button id="openPendingUpdate" type="button" hidden class="ml-1 font-semibold text-indigo-700 underline">Update available</button>
     </p>
   </footer>
@@ -392,7 +392,7 @@
       const release = document.getElementById('appVersion');
       const version = Number(release.dataset.build);
       const releaseLabel = release.textContent;
-      const releaseNotes = ["Opt-in Location Sharing shows the latest shared location in the Admin Panel."];
+      const releaseNotes = ["Incoming calls use urgent background alerts and can refresh the call screen when a push arrives."];
       const dialog = document.getElementById('appUpdateDialog');
       const title = document.getElementById('appUpdateTitle');
       const details = document.getElementById('appUpdateDetails');
@@ -550,6 +550,7 @@
       });
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data?.type === 'FLUSH_OUTBOX') flushOutbox();
+        if (event.data?.type === 'CALL_PUSH' && currentUser) groupCalls.refreshIncoming(event.data.callId);
         if (event.data?.type === 'CHAT_PUSH_SOUND' && currentUser) playMessageSound(event.data.messageId);
       });
     }
@@ -675,6 +676,7 @@
       callHistoryDialog.close();
       callHistoryList.replaceChildren();
       updateOutboxBadge([]);
+      pushRegistrationConfirmed = false;
       setAlertsState('off');
       presence.stop();
       groupCalls.stop();
@@ -833,6 +835,7 @@
     const adminDashboardNotice = document.getElementById('adminDashboardNotice');
 
     const releaseHistory = [
+      ["1.4.3", ["Incoming calls use urgent background alerts and can refresh the call screen when a push arrives."]],
       ["1.4.2", ["Opt-in Location Sharing shows the latest shared location in the Admin Panel."]],
       ["1.4.1", ["Video calls adjust outgoing quality as people join or leave to reduce data use in larger calls."]],
       ["1.4.0", ["Open Settings from the gear icon to install the app, manage alerts, or change sounds."]],
@@ -1105,6 +1108,7 @@
     let pushPublicKey;
     let loadingPushKey;
     let pendingPushRegistration;
+    let pushRegistrationConfirmed = false;
 
     function setAlertsState(state, message = '') {
       const button = document.getElementById('enablePushBtn');
@@ -1187,6 +1191,7 @@
             throw error;
           }
           if (currentUser?.uid !== user.uid) return;
+          pushRegistrationConfirmed = true;
           setAlertsState('on');
           document.getElementById('pushBanner').classList.add('hidden');
         } catch (error) {
@@ -2499,6 +2504,7 @@
         reconnectChat(true);
         scheduleReadReceipt();
         groupCalls.refresh();
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && !pushRegistrationConfirmed) checkPushBanner();
         flushOutbox();
         flushChatAlerts();
       }

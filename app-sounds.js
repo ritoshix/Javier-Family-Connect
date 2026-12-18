@@ -9,12 +9,13 @@ function getAudioContext() {
   const Constructor = window.AudioContext || window.webkitAudioContext;
   if (!Constructor) return null;
   context ||= new Constructor();
-  if (context.state === 'suspended') context.resume().catch(() => {});
+  if (context.state !== 'running' && context.state !== 'closed') context.resume().catch(() => {});
   return context;
 }
 
 document.addEventListener('pointerdown', () => {
-  try { getAudioContext(); } catch {}
+  if (ringMode && context?.state !== 'running') unlockCallSound();
+  else { try { getAudioContext(); } catch {} }
 }, { passive: true });
 
 function play(notes, activeTones) {
@@ -80,7 +81,7 @@ export function setupSoundSettings() {
     document.getElementById(kind + 'TonePreview').addEventListener('click', async () => {
       try {
         const audio = getAudioContext();
-        if (audio?.state === 'suspended') await audio.resume();
+        if (audio && audio.state !== 'running' && audio.state !== 'closed') await audio.resume();
         playPreset(kind, select.value);
       } catch {}
     });
@@ -106,7 +107,7 @@ export function callSoundNeedsTap() {
 export async function unlockCallSound() {
   try {
     const audio = getAudioContext();
-    if (audio?.state === 'suspended') await audio.resume();
+    if (audio && audio.state !== 'running' && audio.state !== 'closed') await audio.resume();
     if (audio?.state === 'running' && ringMode) {
       const mode = ringMode;
       stopCallSound();
@@ -120,6 +121,9 @@ export function ringCall(mode = 'incoming') {
   stopCallSound();
   ringMode = mode;
   const playRing = () => {
+    if (document.visibilityState === 'visible' && context && context.state !== 'running') {
+      try { getAudioContext(); } catch {}
+    }
     if (mode === 'outgoing') {
       if (selectedTone('call') !== 'Silent') {
         play([{ frequency: 425, delay: 0, duration: 0.42 }, { frequency: 425, delay: 0.56, duration: 0.42 }], ringTones);
